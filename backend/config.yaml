@@ -1,0 +1,27 @@
+app: # server settings
+  title: Text-2-Color # api title
+  cors_origins: ["http://localhost:5173"] # allowed browser origins
+  frontend_directory: ../frontend/dist # built ui path, relative to backend
+  max_request_bytes: 8000000 # maximum request body size
+  download_filename: text-2-color.png # exported png name
+
+limits: # input limits
+  max_dimension: 2048 # largest canvas or download side, in pixels
+  max_strokes: 2000 # maximum strokes per layer
+  max_total_points: 150000 # maximum points per request
+  max_annotations: 40 # maximum color notes
+
+regions: # shape detection
+  max_area_fraction: 0.98 # reject fills covering nearly the whole canvas
+  max_gap_radius: 6 # maximum gap repair radius, in pixels
+
+arrows: # arrow detection
+  min_shaft_length: 60 # minimum shaft length, in pixels
+  tip_tolerance: 20 # allowed head distance from tip, in pixels
+  max_tail_distance: 260 # maximum label distance from arrow tail, in pixels
+
+ocr: # handwriting recognition
+  recognition_model: microsoft/trocr-base-handwritten # handwriting model
+  device: cpu # inference device
+  cache_directory: ../.cache/huggingface # model cache relative to backend
+  min_confidence: 0.6 # minimum confidence before applying a color

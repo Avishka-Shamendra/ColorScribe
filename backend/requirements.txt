@@ -1,0 +1,14 @@
+fastapi>=0.115,<1
+uvicorn>=0.34,<1
+pydantic>=2.10,<3
+Pillow>=11,<13
+numpy>=2,<3
+pytest>=8,<10
+httpx>=0.28,<1
+PyYAML>=6,<7
+opencv-contrib-python>=4.10,<5
+rapidfuzz>=3.14,<4
+webcolors>=24,<26
+torch>=2.6,<3
+transformers>=4.48,<5
+safetensors>=0.5
