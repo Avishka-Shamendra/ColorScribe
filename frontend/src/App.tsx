@@ -21,46 +21,22 @@ type Stroke = {
   width: number;
   tool: "draw" | "label" | "arrow";
 };
-type Annotation = {
-  id: string;
-  labels: Stroke[];
-  arrows: Stroke[];
-  correction?: string;
-  target?: Point;
-};
 type Layer = "sketch" | "labels";
 type History = Record<Layer, Stroke[][]>;
 const emptyHistory = (): History => ({ sketch: [], labels: [] });
 type Drawing = {
   sketch: Stroke[];
   labels: Stroke[];
-  annotations: Annotation[];
   base?: string;
 };
-type Diagnostic = {
-  id: string;
-  text: string;
-  status: string;
-  message: string;
-  suggestion?: string;
-  color?: string;
-  recognized_text?: string;
-  crop_image?: string | null;
-  arrow_tip?: { x: number; y: number } | null;
-  region?: number | null;
-};
 type Result = {
-  pipeline_version: string;
   image: string;
   fill_image: string;
-  diagnostics: Diagnostic[];
-  annotations: Annotation[];
-  clean_sketch: Stroke[];
   message?: string;
 };
 const WIDTH = 1200,
   HEIGHT = 700;
-const empty = (): Drawing => ({ sketch: [], labels: [], annotations: [] });
+const empty = (): Drawing => ({ sketch: [], labels: [] });
 function paint(
   canvas: HTMLCanvasElement,
   drawing: Drawing,
@@ -110,7 +86,6 @@ export default function App() {
   const [erasing, setErasing] = useState(false);
   const [width, setWidth] = useState(4);
   const [result, setResult] = useState<Result | null>(null);
-  const [diagnostics, setDiagnostics] = useState<Diagnostic[] | null>(null);
   const baseImage = useRef<HTMLImageElement | null>(null);
   const [baseReady, setBaseReady] = useState(true);
   const [downloading, setDownloading] = useState(false);
@@ -180,7 +155,6 @@ export default function App() {
       }
     }
     setDrawing(next);
-    setDiagnostics(null);
     setError("");
   };
   const point = (e: ReactPointerEvent<HTMLCanvasElement>): Point => {
@@ -213,8 +187,7 @@ export default function App() {
           WIDTH,
           HEIGHT,
         ),
-        annotations: [],
-      };
+        };
       eraseGesture.current = {
         before: drawing,
         current: next,
@@ -283,7 +256,6 @@ export default function App() {
     commit({
       ...drawing,
       [layer]: strokes,
-      annotations: layer === "labels" ? [] : drawing.annotations,
     });
   };
   const undo = () => {
@@ -292,14 +264,13 @@ export default function App() {
     setDrawing({
       ...drawing,
       [mode]: past[mode][past[mode].length - 1],
-      annotations: [],
     });
     setPast((p) => ({ ...p, [mode]: p[mode].slice(0, -1) }));
   };
   const redo = () => {
     if (!future[mode].length) return;
     setPast((p) => ({ ...p, [mode]: [...p[mode], drawing[mode]] }));
-    setDrawing({ ...drawing, [mode]: future[mode][0], annotations: [] });
+    setDrawing({ ...drawing, [mode]: future[mode][0] });
     setFuture((f) => ({ ...f, [mode]: f[mode].slice(1) }));
   };
   const clear = () => {
@@ -312,7 +283,6 @@ export default function App() {
     setPast(emptyHistory());
     setFuture(emptyHistory());
     setResult(null);
-    setDiagnostics(null);
     setError("");
     setMode("sketch");
     setErasing(false);
@@ -326,31 +296,6 @@ export default function App() {
     setError("");
     setMode("sketch");
     setErasing(false);
-  };
-  const exportDrawing = () => {
-    const blob = new Blob(
-      [
-        JSON.stringify(
-          {
-            sketch: drawing.sketch,
-            label_strokes: drawing.labels,
-            annotations: drawing.annotations,
-            width: WIDTH,
-            height: HEIGHT,
-            auto_detect: true,
-          },
-          null,
-          2,
-        ),
-      ],
-      { type: "application/json" },
-    );
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = "text-2-color-drawing.json";
-    link.click();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
   const download = async () => {
     if (!result || downloading) return;
@@ -382,14 +327,6 @@ export default function App() {
     }
   };
   const colorize = async () => {
-    if (!drawing.sketch.length) {
-      setError("Draw a sketch, a color name, and an arrow first.");
-      return;
-    }
-    if (!drawing.labels.length) {
-      setError("Switch to Label and add a color name with an arrow.");
-      return;
-    }
     setBusy(true);
     setError("");
     try {
@@ -399,7 +336,7 @@ export default function App() {
         body: JSON.stringify({
           sketch: drawing.sketch,
           label_strokes: drawing.labels,
-          annotations: drawing.annotations,
+          annotations: [],
           width: WIDTH,
           height: HEIGHT,
           auto_detect: true,
@@ -414,15 +351,7 @@ export default function App() {
         );
       }
       const data: Result = await response.json();
-      setDiagnostics(data.diagnostics);
-      setDrawing({ ...drawing, annotations: data.annotations });
-      if (data.diagnostics.some((d) => d.status === "ok")) setResult(data);
-      else
-        setError(
-          data.message ||
-            data.diagnostics.find((d) => d.status !== "ok")?.message ||
-            "Unable to apply colors. Check the labels and outlines.",
-        );
+      setResult(data);
     } catch (e) {
       setError(
         e instanceof TypeError
@@ -446,7 +375,7 @@ export default function App() {
           <span>Draw it. Name it. Color it.</span>
           <a
             className="docs-link"
-            href="https://github.com/Avishka-Shamendra/text-2-color#readme"
+            href="https://github.com/Avishka-Shamendra/text-2-color/tree/dev-2#readme"
             target="_blank"
             rel="noreferrer"
           >
@@ -464,7 +393,7 @@ export default function App() {
           >
             <LoaderCircle className="loading-spinner" size={38} />
             <h2 id="loading-title">Coloring your sketch</h2>
-            <p>Reading color names, finding arrows, and filling shapes.</p>
+            <p>Processing your drawing.</p>
             <span>Please wait while processing completes.</span>
           </section>
         </div>
@@ -617,85 +546,6 @@ export default function App() {
             </span>
           </div>
         )}
-        {(drawing.sketch.length > 0 || drawing.labels.length > 0) && (
-          <button className="save-strokes" onClick={exportDrawing}>
-            <Download size={16} />
-            Save drawing data
-          </button>
-        )}
-        {diagnostics?.some((d) => d.crop_image) && (
-          <section className="crop-debug" aria-label="Handwriting crops">
-            <h3>Handwriting crops <small>last colorization</small></h3>
-            <div className="crop-previews">
-              {diagnostics.filter((d) => d.crop_image).map((d, index) => (
-                <figure key={d.id}>
-                  <img src={d.crop_image!} alt={`Handwriting crop ${index + 1}`} />
-                  <figcaption>{d.recognized_text || "No text recognized"}</figcaption>
-                </figure>
-              ))}
-            </div>
-          </section>
-        )}
-        {diagnostics !== null && (
-          <section
-            className="annotation-debug"
-            aria-label="Annotation diagnostics"
-          >
-            <h3>
-              Detected annotations{" "}
-              <small>last colorization · canvas pixels</small>
-            </h3>
-            {diagnostics.length ? (
-              <div className="debug-scroll">
-                <table>
-                  <thead>
-                    <tr>
-                      <th>Recognized</th>
-                      <th>Resolved color</th>
-                      <th>Arrow tip</th>
-                      <th>Region</th>
-                      <th>Status</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {diagnostics.map((d) => (
-                      <tr key={d.id}>
-                        <td>{d.recognized_text || d.text || "—"}</td>
-                        <td>
-                          {d.color ? (
-                            <>
-                              <span
-                                className="debug-swatch"
-                                style={{ background: d.color }}
-                              />
-                              {d.color}
-                            </>
-                          ) : (
-                            "—"
-                          )}
-                        </td>
-                        <td>
-                          {d.arrow_tip
-                            ? `${d.arrow_tip.x}, ${d.arrow_tip.y}`
-                            : "—"}
-                        </td>
-                        <td>{d.region ?? "—"}</td>
-                        <td>
-                          <strong>
-                            {d.status === "ok" ? "Success" : "Failed"}
-                          </strong>
-                          <small>{d.message}</small>
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            ) : (
-              <p>No annotations detected.</p>
-            )}
-          </section>
-        )}
         <div role="status" aria-live="polite">
           {error && (
             <div className="error">
@@ -704,7 +554,7 @@ export default function App() {
           )}
           {busy && (
             <p className="status">
-              Finding arrows and reading your color notes…
+              Processing your drawing…
             </p>
           )}
         </div>
