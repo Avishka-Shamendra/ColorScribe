@@ -6,7 +6,7 @@ from fastapi.staticfiles import StaticFiles
 
 from .controllers.colorize import router
 
-app = FastAPI(title='Text-2-Color', redoc_url=None)
+app = FastAPI(title='ColorScribe', redoc_url=None)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=['http://localhost:5173'],

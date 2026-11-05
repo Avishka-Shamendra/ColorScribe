@@ -1,6 +1,6 @@
-# Text-2-Color
+# ColorScribe
 
-`dev-2` is a minimal starting point: the drawing UI and API placeholders.
+A drawing UI with minimal API placeholders.
 
 ```sh
 python3 -m venv .venv

@@ -317,7 +317,7 @@ export default function App() {
       link.href = url;
       link.download = filename
         ? decodeURIComponent(filename)
-        : "text-2-color.png";
+        : "colorscribe.png";
       link.click();
       setTimeout(() => URL.revokeObjectURL(url), 1000);
     } catch {
@@ -369,13 +369,13 @@ export default function App() {
       <header>
         <a className="brand" href="/" onClick={(e) => e.preventDefault()}>
           <Palette size={34} />
-          <span>Text-2-Color</span>
+          <span>ColorScribe</span>
         </a>
         <div className="header-right">
           <span>Draw it. Name it. Color it.</span>
           <a
             className="docs-link"
-            href="https://github.com/Avishka-Shamendra/text-2-color/tree/dev-2#readme"
+            href="https://github.com/Avishka-Shamendra/ColorScribe#readme"
             target="_blank"
             rel="noreferrer"
           >
