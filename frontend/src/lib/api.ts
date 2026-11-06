@@ -16,7 +16,13 @@ export type ColorizeResult = {
     match_score: number;
     source_ids: string[];
   }[];
-  arrows: { id: string; bbox: Box; pixel_count: number; tail: Point; tip: Point }[];
+  arrows: {
+    id: string;
+    bbox: Box;
+    pixel_count: number;
+    tail: Point;
+    tip: Point;
+  }[];
   associations: {
     label_id: string;
     color: string;
@@ -36,6 +42,7 @@ export async function colorizeLayers(
   const form = new FormData();
   form.append("drawing", drawing, "drawing.png");
   form.append("annotations", annotations, "annotations.png");
+  form.append("debug", "true");
   const response = await fetch("/api/colorize", { method: "POST", body: form });
   if (!response.ok) {
     const data = await response.json().catch(() => null);
@@ -48,12 +55,18 @@ export async function colorizeLayers(
   return response.json();
 }
 
-export function downloadPng(image: string) {
-  const bytes = Uint8Array.from(atob(image), (character) => character.charCodeAt(0));
-  const url = URL.createObjectURL(new Blob([bytes], { type: "image/png" }));
+export function downloadBlob(blob: Blob, filename: string) {
+  const url = URL.createObjectURL(blob);
   const link = document.createElement("a");
   link.href = url;
-  link.download = "colorscribe.png";
+  link.download = filename;
   link.click();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+export function downloadPng(image: string, filename = "colorscribe.png") {
+  const bytes = Uint8Array.from(atob(image), (character) =>
+    character.charCodeAt(0),
+  );
+  downloadBlob(new Blob([bytes], { type: "image/png" }), filename);
 }
