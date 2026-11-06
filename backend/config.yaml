@@ -1,0 +1,18 @@
+regions:
+  ink_threshold: 200 # ink brightness cutoff
+  min_area_ratio: 0.0005 # smallest region fraction
+  min_width_px: 15 # smallest region width
+  min_height_px: 15 # smallest region height
+  gap_size_px: 10 # closing kernel size; zero disables
+
+ocr:
+  gpu: false # use gpu inference
+  width_ths: 1.2 # text merging distance
+  add_margin: 0.15 # text box padding
+  fuzzy_cutoff: 60 # minimum color similarity
+
+arrows:
+  join_gap_px: 15 # closing kernel size; zero disables
+
+association:
+  tip_search_radius_px: 12 # boundary search distance

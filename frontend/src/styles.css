@@ -189,23 +189,12 @@ button.primary:hover:not(:disabled) {
 }
 .canvas-placeholder {
   position: absolute;
-  top: 47%;
+  top: 50%;
   left: 50%;
   transform: translate(-50%, -50%);
   text-align: center;
   pointer-events: none;
   width: 90%;
-}
-.pencil-mark {
-  width: 77px;
-  height: 77px;
-  border: 1px solid #ddd4b7;
-  border-radius: 50%;
-  display: grid;
-  place-items: center;
-  margin: auto;
-  background: #f7edce66;
-  transform: rotate(-7deg);
 }
 h2 {
   font-size: 26px;
@@ -217,14 +206,6 @@ h2 {
   font-size: 15px;
   line-height: 1.6;
   color: #96907a;
-}
-.canvas-note {
-  position: absolute;
-  bottom: 15px;
-  left: 20px;
-  color: #99927d;
-  font-size: 11px;
-  pointer-events: none;
 }
 .actions {
   display: grid;
@@ -539,11 +520,6 @@ footer {
   .canvas-placeholder p {
     font-size: 12px;
   }
-  .canvas-note {
-    font-size: 9px;
-    left: 10px;
-    right: 10px;
-  }
   .actions {
     grid-template-columns: 1fr 1fr;
     gap: 10px;
@@ -600,14 +576,7 @@ footer {
     height: auto;
   }
   .canvas-placeholder {
-    top: 43%;
-  }
-  .pencil-mark {
-    width: 42px;
-    height: 42px;
-  }
-  .pencil-mark svg {
-    width: 23px;
+    top: 50%;
   }
   .canvas-placeholder h2 {
     font-size: 17px;
@@ -616,10 +585,6 @@ footer {
   .canvas-placeholder p {
     font-size: 10px;
     margin: 3px 0;
-  }
-  .canvas-note {
-    bottom: 7px;
-    font-size: 8px;
   }
 }
 
@@ -634,10 +599,6 @@ footer {
 .canvas-placeholder,
 .canvas-placeholder p {
   color: #b5b5b5;
-}
-.pencil-mark {
-  background: transparent;
-  border-color: #d5d5d5;
 }
 .editing-actions {
   grid-template-columns: 1fr;
@@ -767,10 +728,31 @@ footer {
   position: relative;
   z-index: 1;
 }
-.canvas-placeholder,
-.canvas-note {
+.canvas-placeholder {
   z-index: 2;
 }
 .tools button {
   min-height: 44px;
+}
+
+.help-link {
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  font-weight: 600;
+}
+
+.color-hint {
+  margin: 0 0 14px;
+  color: #777365;
+  font-size: 14px;
+  line-height: 1.5;
+}
+
+.warnings {
+  padding-left: 22px;
+  color: #77653d;
+  font-size: 14px;
+  line-height: 1.6;
 }

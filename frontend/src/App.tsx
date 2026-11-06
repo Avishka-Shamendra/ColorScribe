@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { eraseSweep } from "./lib/erase";
+import { colorizeLayers, downloadPng } from "./lib/api";
+import type { ColorizeResult } from "./lib/api";
 import type { PointerEvent as ReactPointerEvent } from "react";
 import {
   Pencil,
@@ -27,12 +29,6 @@ const emptyHistory = (): History => ({ sketch: [], labels: [] });
 type Drawing = {
   sketch: Stroke[];
   labels: Stroke[];
-  base?: string;
-};
-type Result = {
-  image: string;
-  fill_image: string;
-  message?: string;
 };
 const WIDTH = 1200,
   HEIGHT = 700;
@@ -42,11 +38,9 @@ function paint(
   drawing: Drawing,
   layer: Layer,
   draft?: Stroke,
-  base?: HTMLImageElement | null,
 ) {
   const ctx = canvas.getContext("2d")!;
   ctx.clearRect(0, 0, WIDTH, HEIGHT);
-  if (base && layer === "sketch") ctx.drawImage(base, 0, 0, WIDTH, HEIGHT);
   const stroke = (s: Stroke, color: string) => {
     ctx.strokeStyle = color;
     ctx.fillStyle = color;
@@ -78,6 +72,23 @@ function paint(
   if (draft) stroke(draft, ink);
 }
 
+function exportLayer(drawing: Drawing, layer: Layer): Promise<Blob> {
+  const canvas = document.createElement("canvas");
+  canvas.width = WIDTH;
+  canvas.height = HEIGHT;
+  paint(canvas, drawing, layer);
+  const context = canvas.getContext("2d")!;
+  context.globalCompositeOperation = "destination-over";
+  context.fillStyle = "white";
+  context.fillRect(0, 0, WIDTH, HEIGHT);
+  return new Promise((resolve, reject) => {
+    canvas.toBlob((blob) => {
+      if (blob) resolve(blob);
+      else reject(new Error("Unable to export the drawing."));
+    }, "image/png");
+  });
+}
+
 export default function App() {
   const [drawing, setDrawing] = useState<Drawing>(empty);
   const [past, setPast] = useState<History>(emptyHistory),
@@ -85,10 +96,9 @@ export default function App() {
   const [mode, setMode] = useState<Layer>("sketch");
   const [erasing, setErasing] = useState(false);
   const [width, setWidth] = useState(4);
-  const [result, setResult] = useState<Result | null>(null);
-  const baseImage = useRef<HTMLImageElement | null>(null);
-  const [baseReady, setBaseReady] = useState(true);
-  const [downloading, setDownloading] = useState(false);
+  const [result, setResult] = useState<ColorizeResult | null>(null);
+  const [refining, setRefining] = useState(false);
+  const [warnings, setWarnings] = useState<string[]>([]);
   const [busy, setBusy] = useState(false),
     [error, setError] = useState("");
   const canvas = useRef<HTMLCanvasElement>(null);
@@ -101,29 +111,6 @@ export default function App() {
   } | null>(null);
   const draft = useRef<Stroke | null>(null),
     pointer = useRef<number | null>(null);
-  useEffect(() => {
-    baseImage.current = null;
-    if (!drawing.base) {
-      setBaseReady(true);
-      return;
-    }
-    setBaseReady(false);
-    let cancelled = false;
-    const image = new Image();
-    image.onload = () => {
-      if (!cancelled) {
-        baseImage.current = image;
-        setBaseReady(true);
-      }
-    };
-    image.onerror = () => {
-      if (!cancelled) setError("Unable to open the artwork for editing.");
-    };
-    image.src = drawing.base;
-    return () => {
-      cancelled = true;
-    };
-  }, [drawing.base]);
   const render = (pending?: Stroke) => {
     if (sketchCanvas.current)
       paint(
@@ -131,7 +118,6 @@ export default function App() {
         drawing,
         "sketch",
         pending?.tool === "draw" ? pending : undefined,
-        drawing.base ? baseImage.current : null,
       );
     if (canvas.current)
       paint(
@@ -143,7 +129,7 @@ export default function App() {
   };
   useEffect(() => {
     render();
-  }, [drawing, result, baseReady, mode]);
+  }, [drawing, result, mode]);
   const commit = (next: Drawing) => {
     for (const layer of ["sketch", "labels"] as const) {
       if (next[layer] !== drawing[layer]) {
@@ -155,6 +141,7 @@ export default function App() {
       }
     }
     setDrawing(next);
+    setWarnings([]);
     setError("");
   };
   const point = (e: ReactPointerEvent<HTMLCanvasElement>): Point => {
@@ -168,7 +155,6 @@ export default function App() {
   const down = (e: ReactPointerEvent<HTMLCanvasElement>) => {
     if (
       busy ||
-      !baseReady ||
       pointer.current !== null ||
       (e.pointerType === "mouse" && e.button !== 0)
     )
@@ -187,7 +173,7 @@ export default function App() {
           WIDTH,
           HEIGHT,
         ),
-        };
+      };
       eraseGesture.current = {
         before: drawing,
         current: next,
@@ -275,11 +261,14 @@ export default function App() {
   };
   const clear = () => {
     commit(empty());
+    setRefining(false);
     setMode("sketch");
     setErasing(false);
   };
   const reset = () => {
     setDrawing(empty());
+    setWarnings([]);
+    setRefining(false);
     setPast(emptyHistory());
     setFuture(emptyHistory());
     setResult(null);
@@ -289,7 +278,8 @@ export default function App() {
   };
   const refine = () => {
     if (!result) return;
-    setDrawing({ ...drawing, base: result.fill_image });
+    setRefining(true);
+    setWarnings([]);
     setPast(emptyHistory());
     setFuture(emptyHistory());
     setResult(null);
@@ -297,68 +287,35 @@ export default function App() {
     setMode("sketch");
     setErasing(false);
   };
-  const download = async () => {
-    if (!result || downloading) return;
-    setDownloading(true);
-    setError("");
-    try {
-      const response = await fetch("/api/download", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ image: result.image }),
-      });
-      if (!response.ok)
-        throw new Error("Unable to download the image. Please try again.");
-      const url = URL.createObjectURL(await response.blob());
-      const link = document.createElement("a");
-      const filename = response.headers
-        .get("Content-Disposition")
-        ?.match(/filename\*=UTF-8''(.+)/)?.[1];
-      link.href = url;
-      link.download = filename
-        ? decodeURIComponent(filename)
-        : "colorscribe.png";
-      link.click();
-      setTimeout(() => URL.revokeObjectURL(url), 1000);
-    } catch {
-      setError("Unable to download the image. Please try again.");
-    } finally {
-      setDownloading(false);
-    }
-  };
   const colorize = async () => {
+    if (busy || pointer.current !== null) return;
+    if (!drawing.sketch.length) {
+      setError("Draw a doodle first.");
+      return;
+    }
     setBusy(true);
     setError("");
+    setWarnings([]);
     try {
-      const response = await fetch("/api/colorize", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          sketch: drawing.sketch,
-          label_strokes: drawing.labels,
-          annotations: [],
-          width: WIDTH,
-          height: HEIGHT,
-          auto_detect: true,
-        }),
-      });
-      if (!response.ok) {
-        const data = await response.json();
-        throw new Error(
-          typeof data.detail === "string"
-            ? data.detail
-            : "Unable to process the drawing. Please try again.",
-        );
+      const [drawingImage, annotations] = await Promise.all([
+        exportLayer(drawing, "sketch"),
+        exportLayer(drawing, "labels"),
+      ]);
+      const data = await colorizeLayers(drawingImage, annotations);
+      setWarnings(data.warnings);
+      if (data.associations.some((item) => item.status === "matched")) {
+        setResult(data);
+        setRefining(false);
+      } else {
+        setError("No colors applied. Review your color notes and try again.");
       }
-      const data: Result = await response.json();
-      setResult(data);
-    } catch (e) {
+    } catch (error) {
       setError(
-        e instanceof TypeError
+        error instanceof TypeError
           ? "Unable to connect. Please try again."
-          : e instanceof Error
-            ? e.message
-            : "Unable to process the drawing. Please try again.",
+          : error instanceof Error
+            ? error.message
+            : "Unable to process the drawing.",
       );
     } finally {
       setBusy(false);
@@ -372,7 +329,7 @@ export default function App() {
           <span>ColorScribe</span>
         </a>
         <div className="header-right">
-          <span>Draw it. Name it. Color it.</span>
+          <span>Color your doodles with words!</span>
           <a
             className="docs-link"
             href="https://github.com/Avishka-Shamendra/ColorScribe#readme"
@@ -381,6 +338,9 @@ export default function App() {
           >
             Docs
           </a>
+          <button className="help-link" type="button" disabled>
+            Help
+          </button>
         </div>
       </header>
       {busy && (
@@ -392,7 +352,7 @@ export default function App() {
             aria-labelledby="loading-title"
           >
             <LoaderCircle className="loading-spinner" size={38} />
-            <h2 id="loading-title">Coloring your sketch</h2>
+            <h2 id="loading-title">Coloring your doodle</h2>
             <p>Processing your drawing.</p>
             <span>Please wait while processing completes.</span>
           </section>
@@ -401,14 +361,14 @@ export default function App() {
       <main inert={busy}>
         <div className="intro">
           <h1>
-            {result ? "Your sketch, in color." : "Draw and color your sketch."}
+            {result ? "Look at Your Doodle Glow!" : "Make Your Doodles Come to Life!"}
           </h1>
           <p>
             {result
-              ? "Your color notes are removed from the finished artwork."
-              : drawing.base
-                ? "Edit your sketch or color labels, then colorize again."
-                : "Draw your sketch, then use Label for color names and arrows."}
+              ? "A little doodle, a lot of color."
+              : refining
+                ? "A little touch-up? Make it yours."
+                : "A little writing, a lot of color"}
           </p>
         </div>
         {!result && (
@@ -435,7 +395,7 @@ export default function App() {
                 }}
               >
                 <MessageCircle />
-                Label
+                Color
               </button>
               <span className="divider" />
               <button
@@ -466,11 +426,7 @@ export default function App() {
                 <span className="optional">Redo</span>
               </button>
               <button
-                disabled={
-                  !drawing.sketch.length &&
-                  !drawing.labels.length &&
-                  !drawing.base
-                }
+                disabled={!drawing.sketch.length && !drawing.labels.length}
                 onClick={clear}
               >
                 <Trash2 />
@@ -492,9 +448,15 @@ export default function App() {
             </label>
           </div>
         )}
+        {!result && mode === "labels" && (
+          <p className="color-hint">
+            Give each region a color: write its color name nearby, then draw an
+            arrow pointing.
+          </p>
+        )}
         {result ? (
           <div className="colored-artwork">
-            <img src={result.image} alt="Colored artwork" />
+            <img src={`data:image/png;base64,${result.colored_image}`} alt="Colored artwork" />
           </div>
         ) : (
           <div className="canvas-wrap">
@@ -509,7 +471,7 @@ export default function App() {
               ref={canvas}
               width={WIDTH}
               height={HEIGHT}
-              aria-label="Sketch, color names, and arrows"
+              aria-label="Drawing, color names, and arrows"
               onPointerDown={down}
               onPointerMove={move}
               onPointerUp={up}
@@ -522,31 +484,21 @@ export default function App() {
                 render();
               }}
             />
-            {!drawing.sketch.length &&
-              !drawing.labels.length &&
-              !drawing.base && (
-                <div className="canvas-placeholder">
-                  <div className="pencil-mark">
-                    <Pencil size={38} />
-                  </div>
-                  <h2>A blank page, all yours.</h2>
-                  <p>
-                    Draw a shape. Write a color.
-                    <br />
-                    Point to it with an arrow.
-                  </p>
-                </div>
-              )}
-            <span className="canvas-note">
-              {erasing
-                ? `Drag to erase strokes from the ${mode === "sketch" ? "Draw" : "Label"} layer.`
-                : mode === "labels"
-                  ? "Write color names and draw arrows with the same pen."
-                  : "Draw your sketch, then switch to Label to add colors."}
-            </span>
+            {!drawing.sketch.length && !drawing.labels.length && (
+              <div className="canvas-placeholder">
+                <h2>Doodle Away!</h2>
+              </div>
+            )}
           </div>
         )}
         <div role="status" aria-live="polite">
+          {warnings.length > 0 && (
+            <ul className="warnings">
+              {warnings.map((warning, index) => (
+                <li key={index}>{warning}</li>
+              ))}
+            </ul>
+          )}
           {error && (
             <div className="error">
               <p>{error}</p>
@@ -563,7 +515,7 @@ export default function App() {
         >
           <button
             className="primary"
-            disabled={!baseReady}
+            disabled={busy}
             onClick={result ? refine : colorize}
           >
             {result ? <Pencil /> : <Sparkles />}
@@ -577,9 +529,9 @@ export default function App() {
             </button>
           )}
           {result ? (
-            <button onClick={download} disabled={downloading}>
+            <button onClick={() => downloadPng(result.colored_image)}>
               <Download />
-              {downloading ? "Downloading…" : "Download PNG"}
+              Download PNG
             </button>
           ) : null}
         </div>
