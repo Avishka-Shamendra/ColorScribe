@@ -22,7 +22,7 @@ def test_regions_preserve_nested_shapes_and_outlines():
     cv2.rectangle(image, (20, 20), (180, 180), (0, 0, 0), 3)
     cv2.rectangle(image, (70, 70), (120, 120), (0, 0, 0), 3)
     found, masks = regions.detect(image, settings.regions)
-    assert len(found) == 2
+    assert len(found) == 3
     label = Label(id='L1', text='red', color='red', hex='#ff0000', bbox=(0,0,10,10),
                   confidence=1, match_type='exact', match_score=100, source_ids=['T1'])
     from schemas import Association
@@ -112,9 +112,40 @@ def test_stateless_refinement_preserves_other_regions(monkeypatch):
     assert tuple(final[90, 90]) == (0, 255, 0)
     assert np.array_equal(final[masks != masks[40, 40]], second[masks != masks[40, 40]])
     assert np.array_equal(final[original[:, :, 0] == 0], original[original[:, :, 0] == 0])
-    assert request(final, 0, 0, '#0000ff').status_code == 400
+    assert request(final, 5, 5, '#0000ff').status_code == 200
     assert request(final, 20, 40, '#0000ff').status_code == 400
     assert request(final, 200, 40, '#0000ff').status_code == 400
     assert request(final, -1, 40, '#0000ff').status_code == 422
     assert request(final, 40, 40, 'blue').status_code == 422
     assert request(final, 40, 40, '#0000ff', original[:100]).status_code == 400
+
+
+@pytest.mark.parametrize('start,end,first,second', [
+    ((0, 100), (199, 100), (50, 50), (150, 150)),
+    ((100, 0), (100, 199), (50, 50), (150, 150)),
+    ((0, 0), (199, 199), (150, 50), (50, 150)),
+    ((3, 100), (196, 100), (50, 50), (150, 150)),
+])
+def test_canvas_edges_enclose_separate_regions(start, end, first, second):
+    drawing = np.full((200, 200, 3), 255, np.uint8)
+    cv2.line(drawing, start, end, (0, 0, 0), 3)
+    found, masks = regions.detect(drawing, settings.regions)
+    assert len(found) == 2
+    x1, y1 = first
+    x2, y2 = second
+    assert masks[y1, x1] and masks[y2, x2] and masks[y1, x1] != masks[y2, x2]
+    output = rendering.refine(drawing, drawing, masks, int(masks[y1, x1]), '#008000')
+    assert tuple(output[y1, x1]) == (0, 128, 0)
+    assert tuple(output[y2, x2]) == (255, 255, 255)
+    assert np.array_equal(output[drawing[:, :, 0] == 0], drawing[drawing[:, :, 0] == 0])
+
+
+def test_canvas_frame_encloses_background_without_false_splits():
+    drawing = np.full((200, 200, 3), 255, np.uint8)
+    found, masks = regions.detect(drawing, settings.regions)
+    assert len(found) == 1 and np.all(masks[5:-5, 5:-5] == 1)
+    assert all(abs(value - 100) <= 1 for value in found[0].center)
+    cv2.line(drawing, (25, 100), (175, 100), (0, 0, 0), 3)
+    found, masks = regions.detect(drawing, settings.regions)
+    assert len(found) == 1
+    assert masks[50, 50] == masks[150, 150] != 0

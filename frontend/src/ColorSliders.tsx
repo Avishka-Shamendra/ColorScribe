@@ -143,13 +143,18 @@ export default function ColorSliders({
             step="0.1"
             value={channels[index]}
             style={{ background: gradients[index] }}
-            onChange={(event) =>
-              setChannels((current) =>
-                current.map((value, i) =>
-                  i === index ? Number(event.target.value) : value,
-                ),
-              )
-            }
+            onChange={(event) => {
+              const value = Number(event.target.value);
+              setChannels((current) => {
+                const next = [...current];
+                next[index] = value;
+                if (index === 0) {
+                  if (next[1] === 0) next[1] = 100;
+                  if (next[2] === 0) next[2] = 100;
+                }
+                return next;
+              });
+            }}
           />
         </label>
       ))}
