@@ -1,8 +1,17 @@
 import { useEffect, useRef, useState } from "react";
+import ColorSliders from "./ColorSliders";
 import { eraseSweep } from "./lib/erase";
-import { colorizeLayers, downloadPng, downloadBlob } from "./lib/api";
+import {
+  colorizeLayers,
+  downloadPng,
+  downloadBlob,
+  refineRegion,
+} from "./lib/api";
 import type { ColorizeResult } from "./lib/api";
-import type { PointerEvent as ReactPointerEvent } from "react";
+import type {
+  MouseEvent as ReactMouseEvent,
+  PointerEvent as ReactPointerEvent,
+} from "react";
 import {
   Pencil,
   Paintbrush,
@@ -121,9 +130,15 @@ export default function App() {
   const [width, setWidth] = useState(4);
   const [result, setResult] = useState<ColorizeResult | null>(null);
   const [debugView, setDebugView] = useState(false);
+  const originalImage = useRef<Blob | null>(null);
+  const [colorTarget, setColorTarget] = useState<{
+    x: number;
+    y: number;
+    color: string;
+    anchor: { x: number; y: number };
+  } | null>(null);
   const fileInput = useRef<HTMLInputElement>(null);
   const resultMenu = useRef<HTMLDetailsElement>(null);
-  const [warnings, setWarnings] = useState<string[]>([]);
   const [busy, setBusy] = useState(false),
     [error, setError] = useState("");
   const canvas = useRef<HTMLCanvasElement>(null);
@@ -187,7 +202,6 @@ export default function App() {
       }
     }
     setDrawing(next);
-    setWarnings([]);
     setError("");
   };
   const point = (e: ReactPointerEvent<HTMLCanvasElement>): Point => {
@@ -316,8 +330,9 @@ export default function App() {
     setErasing(false);
   };
   const reset = () => {
+    setColorTarget(null);
+    originalImage.current = null;
     setDrawing(empty());
-    setWarnings([]);
     setDebugView(false);
     setPast(emptyHistory());
     setFuture(emptyHistory());
@@ -326,16 +341,67 @@ export default function App() {
     setMode("sketch");
     setErasing(false);
   };
-  const refine = () => {
-    if (!result) return;
-    setDebugView(false);
-    setWarnings([]);
-    setPast(emptyHistory());
-    setFuture(emptyHistory());
-    setResult(null);
+  const selectRegion = (event: ReactMouseEvent<HTMLImageElement>) => {
+    if (!result || debugView || busy) return;
+    const image = event.currentTarget;
+    const bounds = image.getBoundingClientRect();
+    const scale = Math.min(
+      bounds.width / image.naturalWidth,
+      bounds.height / image.naturalHeight,
+    );
+    const x =
+      (event.clientX -
+        bounds.left -
+        (bounds.width - image.naturalWidth * scale) / 2) /
+      scale;
+    const y =
+      (event.clientY -
+        bounds.top -
+        (bounds.height - image.naturalHeight * scale) / 2) /
+      scale;
+    if (x < 0 || y < 0 || x >= image.naturalWidth || y >= image.naturalHeight)
+      return;
     setError("");
-    setMode("sketch");
-    setErasing(false);
+    const target = { x: Math.floor(x), y: Math.floor(y) };
+    const sample = document.createElement("canvas");
+    sample.width = sample.height = 1;
+    const context = sample.getContext("2d")!;
+    context.drawImage(image, target.x, target.y, 1, 1, 0, 0, 1, 1);
+    const pixel = context.getImageData(0, 0, 1, 1).data;
+    const color =
+      "#" +
+      Array.from(pixel.slice(0, 3), (value) =>
+        value.toString(16).padStart(2, "0"),
+      ).join("");
+    setColorTarget({
+      ...target,
+      color,
+      anchor: { x: event.clientX, y: event.clientY },
+    });
+  };
+  const applyColor = async (
+    target: { x: number; y: number },
+    color: string,
+  ) => {
+    if (!result || !originalImage.current || busy) return;
+    setBusy(true);
+    setError("");
+    try {
+      const updated = await refineRegion(
+        originalImage.current,
+        result.colored_image,
+        target.x,
+        target.y,
+        color,
+      );
+      setResult({ ...result, colored_image: updated.colored_image });
+    } catch {
+      setError(
+        "Unable to apply this color. Tap inside a closed region and try again.",
+      );
+    } finally {
+      setBusy(false);
+    }
   };
   const colorize = async () => {
     if (busy || pointer.current !== null) return;
@@ -345,56 +411,114 @@ export default function App() {
     }
     setBusy(true);
     setError("");
-    setWarnings([]);
+    let fallback: ColorizeResult | null = null;
+    const message =
+      "There was an issue with automatic coloring. Please manually refine or retry.";
     try {
       const [drawingImage, annotations] = await Promise.all([
         exportLayer(drawing, "sketch", size),
         exportLayer(drawing, "labels", size),
       ]);
+      originalImage.current = drawingImage;
+      const preview = document.createElement("canvas");
+      preview.width = size.width;
+      preview.height = size.height;
+      paint(preview, drawing, "sketch");
+      fallback = {
+        colored_image: preview.toDataURL("image/png").split(",")[1],
+        debug_image: null,
+        regions: [],
+        labels: [],
+        arrows: [],
+        associations: [],
+        warnings: [],
+      };
       const data = await colorizeLayers(drawingImage, annotations);
-      setWarnings(data.warnings);
-      if (data.associations.some((item) => item.status === "matched")) {
-        setResult(data);
-        setDebugView(false);
-      } else {
-        setError("No colors applied. Review your color notes and try again.");
+      setResult(data);
+      setDebugView(false);
+      if (
+        data.warnings.length ||
+        !data.associations.some((item) => item.status === "matched")
+      ) {
+        setError(message);
       }
-    } catch (error) {
-      setError(
-        error instanceof TypeError
-          ? "Unable to connect. Please try again."
-          : error instanceof Error
-            ? error.message
-            : "Unable to process the drawing.",
-      );
+    } catch {
+      if (fallback) {
+        setResult(fallback);
+        setDebugView(false);
+      }
+      setError(message);
     } finally {
       setBusy(false);
     }
   };
   const importImage = async (file?: File) => {
     if (!file) return;
-    if (
-      !["image/png", "image/jpeg", "image/webp"].includes(file.type) ||
-      file.size > 8 * 1024 * 1024
-    ) {
-      setError("Choose a PNG, JPEG, or WebP image under 8 MB.");
+    if (file.size > 8 * 1024 * 1024) {
+      setError("Choose an image under 8 MB.");
       return;
     }
-    const url = URL.createObjectURL(file);
     setBusy(true);
+    setError("");
+    let stage = "reading";
     try {
-      const image = new Image();
-      image.src = url;
-      await image.decode();
+      const contents = await new Promise<ArrayBuffer>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(reader.result as ArrayBuffer);
+        reader.onerror = () => reject(reader.error);
+        reader.onabort = () => reject(new Error("File reading was cancelled."));
+        reader.readAsArrayBuffer(file);
+      });
+      const bytes = new Uint8Array(
+        contents,
+        0,
+        Math.min(12, contents.byteLength),
+      );
+      const signature = String.fromCharCode(...bytes);
+      const type = [137, 80, 78, 71, 13, 10, 26, 10].every(
+        (byte, i) => bytes[i] === byte,
+      )
+        ? "image/png"
+        : bytes[0] === 255 && bytes[1] === 216 && bytes[2] === 255
+          ? "image/jpeg"
+          : signature.startsWith("RIFF") && signature.slice(8) === "WEBP"
+            ? "image/webp"
+            : null;
+      if (!type) {
+        setError("Choose a PNG, JPEG, or WebP image.");
+        return;
+      }
+      stage = "decoding";
+      const image = await new Promise<HTMLImageElement>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onerror = () => reject(new Error("Unable to read the file."));
+        reader.onabort = reader.onerror;
+        reader.onload = () => {
+          const loaded = new Image();
+          loaded.onload = () => resolve(loaded);
+          loaded.onerror = () => reject(new Error("Unable to load the image."));
+          loaded.src = reader.result as string;
+        };
+        reader.readAsDataURL(new Blob([contents], { type }));
+      });
       commit({
         ...drawing,
         sketch: [{ points: [], width: 0, tool: "draw", image }],
       });
       setErasing(false);
-    } catch {
-      setError("Unable to open this image. Please choose another file.");
+    } catch (error) {
+      console.error("Image import failed", {
+        stage,
+        type: file.type,
+        size: file.size,
+        error,
+      });
+      setError(
+        stage === "reading"
+          ? "Chrome could not read this file. Save the image in Downloads, then import it from Files."
+          : "Unable to open this image. Try another PNG, JPG, or WebP file.",
+      );
     } finally {
-      URL.revokeObjectURL(url);
       setBusy(false);
     }
   };
@@ -447,6 +571,18 @@ export default function App() {
           </section>
         </div>
       )}
+      {colorTarget && (
+        <ColorSliders
+          key={`${colorTarget.x}:${colorTarget.y}:${colorTarget.color}`}
+          anchor={colorTarget.anchor}
+          color={colorTarget.color}
+          onClose={() => setColorTarget(null)}
+          onApply={(color) => {
+            setColorTarget(null);
+            void applyColor(colorTarget, color);
+          }}
+        />
+      )}
       <main inert={busy}>
         <h1 className="sr-only">
           {result ? "Your drawing in color" : "Draw and color your sketch"}
@@ -455,20 +591,16 @@ export default function App() {
           ref={fileInput}
           className="sr-only"
           type="file"
-          accept="image/png,image/jpeg,image/webp"
           tabIndex={-1}
           aria-label="Import a drawing"
-          onChange={(e) => {
-            void importImage(e.target.files?.[0]);
-            e.target.value = "";
+          onChange={async (event) => {
+            const input = event.currentTarget;
+            await importImage(input.files?.[0]);
+            input.value = "";
           }}
         />
         {result ? (
           <div className="toolbar result-toolbar">
-            <button onClick={refine}>
-              <Pencil />
-              Refine
-            </button>
             <button onClick={reset}>
               <RotateCcw />
               Try again
@@ -497,7 +629,12 @@ export default function App() {
                 <div className="menu-items">
                   <button
                     disabled={!result.debug_image}
-                    onClick={() => menuAction(() => setDebugView(!debugView))}
+                    onClick={() =>
+                      menuAction(() => {
+                        setColorTarget(null);
+                        setDebugView(!debugView);
+                      })
+                    }
                   >
                     <Eye />
                     {debugView ? "View colored drawing" : "View debug image"}
@@ -640,9 +777,14 @@ export default function App() {
             inside it.
           </p>
         )}
+        {result && !debugView && (
+          <p className="color-hint">Tap a region to adjust its color.</p>
+        )}
         {result ? (
-          <div className="colored-artwork">
+          <div className={`colored-artwork ${!debugView ? "refining" : ""}`}>
             <img
+              onClick={selectRegion}
+              draggable={false}
               src={`data:image/png;base64,${debugView ? result.debug_image : result.colored_image}`}
               alt={
                 debugView ? "Drawing with detection details" : "Colored drawing"
@@ -685,13 +827,6 @@ export default function App() {
           </div>
         )}
         <div role="status" aria-live="polite">
-          {warnings.length > 0 && (
-            <ul className="warnings">
-              {warnings.map((warning, i) => (
-                <li key={i}>{warning}</li>
-              ))}
-            </ul>
-          )}
           {error && <p className="error">{error}</p>}
         </div>
       </main>

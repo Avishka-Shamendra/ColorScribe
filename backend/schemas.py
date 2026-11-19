@@ -63,3 +63,8 @@ class ColorizeResponse(BaseModel):
     arrows: list[Arrow]
     associations: list[Association]
     warnings: list[str]
+
+
+class RefineResponse(BaseModel):
+    colored_image: str
+    region_id: str

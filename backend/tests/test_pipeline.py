@@ -83,3 +83,38 @@ def test_multipart_api_validation_and_empty_annotations(monkeypatch):
     assert client.post('/api/colorize',files={'drawing':('drawing.png',png(image[:50])),'annotations':files['annotations']}).status_code == 400
     assert client.post('/api/colorize',files={'drawing':files['drawing']}).status_code == 422
     assert client.post('/api/colorize',files={'drawing':('large.png',b'0'*(16*1024*1024+1)), 'annotations':files['annotations']}).status_code == 413
+
+
+def test_stateless_refinement_preserves_other_regions(monkeypatch):
+    monkeypatch.setattr(app.state, 'config', settings, raising=False)
+    client = TestClient(app)
+    original = np.full((200, 200, 3), 255, np.uint8)
+    cv2.rectangle(original, (20, 20), (180, 180), (0, 0, 0), 3)
+    cv2.rectangle(original, (70, 70), (120, 120), (0, 0, 0), 3)
+    _, masks = regions.detect(original, settings.regions)
+
+    def request(colored, x, y, color, drawing=original):
+        return client.post('/api/refine', files={
+            'drawing': ('drawing.png', png(drawing), 'image/png'),
+            'colored': ('colored.png', png(colored), 'image/png'),
+        }, data={'x': str(x), 'y': str(y), 'color': color})
+
+    def output(response):
+        assert response.status_code == 200
+        return cv2.imdecode(np.frombuffer(base64.b64decode(response.json()['colored_image']), np.uint8), cv2.IMREAD_COLOR)
+
+    first = output(request(original, 40, 40, '#000000'))
+    second = output(request(first, 90, 90, '#00ff00'))
+    response = request(second, 40, 40, '#0000FF')
+    final = output(response)
+    assert response.json()['region_id'] == f'R{masks[40, 40]}'
+    assert tuple(final[40, 40]) == (255, 0, 0)
+    assert tuple(final[90, 90]) == (0, 255, 0)
+    assert np.array_equal(final[masks != masks[40, 40]], second[masks != masks[40, 40]])
+    assert np.array_equal(final[original[:, :, 0] == 0], original[original[:, :, 0] == 0])
+    assert request(final, 0, 0, '#0000ff').status_code == 400
+    assert request(final, 20, 40, '#0000ff').status_code == 400
+    assert request(final, 200, 40, '#0000ff').status_code == 400
+    assert request(final, -1, 40, '#0000ff').status_code == 422
+    assert request(final, 40, 40, 'blue').status_code == 422
+    assert request(final, 40, 40, '#0000ff', original[:100]).status_code == 400

@@ -17,6 +17,15 @@ def colorize(drawing: np.ndarray, masks: np.ndarray, assignments: list[Associati
     return result
 
 
+def refine(drawing: np.ndarray, colored: np.ndarray, masks: np.ndarray,
+           region_id: int, color: str) -> np.ndarray:
+    output = colored.copy()
+    mask = masks == region_id
+    bgr = tuple(int(color[i:i+2], 16) for i in (5, 3, 1))
+    output[mask] = np.minimum(drawing[mask], bgr)
+    return output
+
+
 def caption(image, text, point, color=(20, 20, 20)):
     x = max(0, min(image.shape[1]-10, int(point[0])))
     y = max(15, min(image.shape[0]-5, int(point[1])))

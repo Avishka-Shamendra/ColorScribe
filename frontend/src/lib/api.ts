@@ -55,6 +55,38 @@ export async function colorizeLayers(
   return response.json();
 }
 
+export async function refineRegion(
+  drawing: Blob,
+  colored: string,
+  x: number,
+  y: number,
+  color: string,
+): Promise<{ colored_image: string; region_id: string }> {
+  const form = new FormData();
+  form.append("drawing", drawing, "drawing.png");
+  form.append("colored", pngBlob(colored), "colored.png");
+  form.append("x", String(x));
+  form.append("y", String(y));
+  form.append("color", color);
+  const response = await fetch("/api/refine", { method: "POST", body: form });
+  if (!response.ok) {
+    const data = await response.json().catch(() => null);
+    throw new Error(
+      typeof data?.detail === "string"
+        ? data.detail
+        : "Unable to update this region.",
+    );
+  }
+  return response.json();
+}
+
+function pngBlob(image: string): Blob {
+  const bytes = Uint8Array.from(atob(image), (character) =>
+    character.charCodeAt(0),
+  );
+  return new Blob([bytes], { type: "image/png" });
+}
+
 export function downloadBlob(blob: Blob, filename: string) {
   const url = URL.createObjectURL(blob);
   const link = document.createElement("a");
@@ -65,8 +97,5 @@ export function downloadBlob(blob: Blob, filename: string) {
 }
 
 export function downloadPng(image: string, filename = "colorscribe.png") {
-  const bytes = Uint8Array.from(atob(image), (character) =>
-    character.charCodeAt(0),
-  );
-  downloadBlob(new Blob([bytes], { type: "image/png" }), filename);
+  downloadBlob(pngBlob(image), filename);
 }

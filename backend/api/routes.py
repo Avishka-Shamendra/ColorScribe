@@ -7,7 +7,8 @@ from fastapi import APIRouter, File, Form, HTTPException, Request
 from starlette.formparsers import MultiPartParser
 
 from pipeline import colorize
-from schemas import ColorizeResponse
+from schemas import ColorizeResponse, RefineResponse
+from services import regions, rendering
 
 router = APIRouter()
 MAX_IMAGE_BYTES = 8 * 1024 * 1024
@@ -58,3 +59,22 @@ def create_result(request: Request, drawing: Annotated[bytes, File()], annotatio
         raise HTTPException(503, 'Handwriting recognition is not ready.')
     with request.app.state.processing_lock:
         return colorize(drawing_image, annotation_image, reader, request.app.state.config, debug)
+
+
+@router.post('/api/refine', response_model=RefineResponse)
+def refine_result(request: Request, drawing: Annotated[bytes, File()], colored: Annotated[bytes, File()],
+                  x: Annotated[int, Form(ge=0)], y: Annotated[int, Form(ge=0)],
+                  color: Annotated[str, Form(pattern=r'^#[0-9a-fA-F]{6}$')]):
+    original = decode_png(drawing, 'Drawing')
+    latest = decode_png(colored, 'Colored image')
+    if original.shape != latest.shape:
+        raise HTTPException(400, 'Drawing and colored image must have the same dimensions.')
+    height, width = original.shape[:2]
+    if x >= width or y >= height:
+        raise HTTPException(400, 'The selected point is outside the drawing.')
+    _, masks = regions.detect(original, request.app.state.config.regions)
+    region_id = int(masks[y, x])
+    if not region_id:
+        raise HTTPException(400, 'Tap inside an enclosed region, away from its outline.')
+    output = rendering.refine(original, latest, masks, region_id, color)
+    return RefineResponse(colored_image=rendering.encode_png(output), region_id=f'R{region_id}')
