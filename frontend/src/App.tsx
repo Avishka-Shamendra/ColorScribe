@@ -1,9 +1,26 @@
 import { useEffect, useRef, useState } from "react";
+import ColorSliders from "./ColorSliders";
 import { eraseSweep } from "./lib/erase";
-import type { PointerEvent as ReactPointerEvent } from "react";
+import {
+  colorizeLayers,
+  downloadPng,
+  downloadBlob,
+  refineRegion,
+} from "./lib/api";
+import type { ColorizeResult } from "./lib/api";
+import type {
+  MouseEvent as ReactMouseEvent,
+  PointerEvent as ReactPointerEvent,
+} from "react";
 import {
   Pencil,
-  MessageCircle,
+  Paintbrush,
+  Upload,
+  CircleHelp,
+  MoreVertical,
+  Eye,
+  FileJson,
+  Image as ImageIcon,
   Eraser,
   Undo2,
   Redo2,
@@ -11,7 +28,6 @@ import {
   Sparkles,
   RotateCcw,
   Download,
-  ArrowRight,
   Palette,
   LoaderCircle,
 } from "lucide-react";
@@ -19,6 +35,8 @@ type Point = { x: number; y: number; t: number };
 type Stroke = {
   points: Point[];
   width: number;
+  image?: HTMLImageElement;
+  erase?: boolean;
   tool: "draw" | "label" | "arrow";
 };
 type Layer = "sketch" | "labels";
@@ -27,27 +45,27 @@ const emptyHistory = (): History => ({ sketch: [], labels: [] });
 type Drawing = {
   sketch: Stroke[];
   labels: Stroke[];
-  base?: string;
 };
-type Result = {
-  image: string;
-  fill_image: string;
-  message?: string;
-};
-const WIDTH = 1200,
-  HEIGHT = 700;
+type CanvasSize = { width: number; height: number };
 const empty = (): Drawing => ({ sketch: [], labels: [] });
 function paint(
   canvas: HTMLCanvasElement,
   drawing: Drawing,
   layer: Layer,
   draft?: Stroke,
-  base?: HTMLImageElement | null,
 ) {
+  const { width: WIDTH, height: HEIGHT } = canvas;
   const ctx = canvas.getContext("2d")!;
   ctx.clearRect(0, 0, WIDTH, HEIGHT);
-  if (base && layer === "sketch") ctx.drawImage(base, 0, 0, WIDTH, HEIGHT);
   const stroke = (s: Stroke, color: string) => {
+    if (s.image) {
+      const scale = Math.min(WIDTH / s.image.width, HEIGHT / s.image.height);
+      const w = s.image.width * scale,
+        h = s.image.height * scale;
+      ctx.drawImage(s.image, (WIDTH - w) / 2, (HEIGHT - h) / 2, w, h);
+      return;
+    }
+    ctx.globalCompositeOperation = s.erase ? "destination-out" : "source-over";
     ctx.strokeStyle = color;
     ctx.fillStyle = color;
     ctx.lineWidth = s.width;
@@ -60,7 +78,10 @@ function paint(
         : ctx.moveTo(p.x * (WIDTH - 1), p.y * (HEIGHT - 1)),
     );
     ctx.stroke();
-    if (s.points.length === 1) {
+    if (
+      s.points.length &&
+      s.points.every((p) => p.x === s.points[0].x && p.y === s.points[0].y)
+    ) {
       const p = s.points[0];
       ctx.beginPath();
       ctx.arc(
@@ -72,10 +93,32 @@ function paint(
       );
       ctx.fill();
     }
+    ctx.globalCompositeOperation = "source-over";
   };
-  const ink = layer === "labels" ? "#2563eb" : "#25251e";
+  const ink = "#25251e";
   drawing[layer].forEach((s) => stroke(s, ink));
   if (draft) stroke(draft, ink);
+}
+
+function exportLayer(
+  drawing: Drawing,
+  layer: Layer,
+  size: CanvasSize,
+): Promise<Blob> {
+  const canvas = document.createElement("canvas");
+  canvas.width = size.width;
+  canvas.height = size.height;
+  paint(canvas, drawing, layer);
+  const context = canvas.getContext("2d")!;
+  context.globalCompositeOperation = "destination-over";
+  context.fillStyle = "white";
+  context.fillRect(0, 0, canvas.width, canvas.height);
+  return new Promise((resolve, reject) => {
+    canvas.toBlob((blob) => {
+      if (blob) resolve(blob);
+      else reject(new Error("Unable to export the drawing."));
+    }, "image/png");
+  });
 }
 
 export default function App() {
@@ -85,14 +128,42 @@ export default function App() {
   const [mode, setMode] = useState<Layer>("sketch");
   const [erasing, setErasing] = useState(false);
   const [width, setWidth] = useState(4);
-  const [result, setResult] = useState<Result | null>(null);
-  const baseImage = useRef<HTMLImageElement | null>(null);
-  const [baseReady, setBaseReady] = useState(true);
-  const [downloading, setDownloading] = useState(false);
+  const [result, setResult] = useState<ColorizeResult | null>(null);
+  const [debugView, setDebugView] = useState(false);
+  const originalImage = useRef<Blob | null>(null);
+  const [colorTarget, setColorTarget] = useState<{
+    x: number;
+    y: number;
+    color: string;
+    anchor: { x: number; y: number };
+  } | null>(null);
+  const fileInput = useRef<HTMLInputElement>(null);
+  const resultMenu = useRef<HTMLDetailsElement>(null);
   const [busy, setBusy] = useState(false),
     [error, setError] = useState("");
   const canvas = useRef<HTMLCanvasElement>(null);
   const sketchCanvas = useRef<HTMLCanvasElement>(null);
+  const canvasPanel = useRef<HTMLDivElement>(null);
+  const [size, setSize] = useState<CanvasSize>({ width: 1200, height: 700 });
+  useEffect(() => {
+    const panel = canvasPanel.current;
+    if (!panel) return;
+    const observer = new ResizeObserver(([entry]) => {
+      const { width, height } = entry.contentRect;
+      const scale = Math.min(1, 4096 / Math.max(width, height));
+      const next = {
+        width: Math.max(1, Math.round(width * scale)),
+        height: Math.max(1, Math.round(height * scale)),
+      };
+      setSize((previous) =>
+        previous.width === next.width && previous.height === next.height
+          ? previous
+          : next,
+      );
+    });
+    observer.observe(panel);
+    return () => observer.disconnect();
+  }, [result]);
   const eraseGesture = useRef<{
     before: Drawing;
     current: Drawing;
@@ -101,29 +172,6 @@ export default function App() {
   } | null>(null);
   const draft = useRef<Stroke | null>(null),
     pointer = useRef<number | null>(null);
-  useEffect(() => {
-    baseImage.current = null;
-    if (!drawing.base) {
-      setBaseReady(true);
-      return;
-    }
-    setBaseReady(false);
-    let cancelled = false;
-    const image = new Image();
-    image.onload = () => {
-      if (!cancelled) {
-        baseImage.current = image;
-        setBaseReady(true);
-      }
-    };
-    image.onerror = () => {
-      if (!cancelled) setError("Unable to open the artwork for editing.");
-    };
-    image.src = drawing.base;
-    return () => {
-      cancelled = true;
-    };
-  }, [drawing.base]);
   const render = (pending?: Stroke) => {
     if (sketchCanvas.current)
       paint(
@@ -131,7 +179,6 @@ export default function App() {
         drawing,
         "sketch",
         pending?.tool === "draw" ? pending : undefined,
-        drawing.base ? baseImage.current : null,
       );
     if (canvas.current)
       paint(
@@ -143,7 +190,7 @@ export default function App() {
   };
   useEffect(() => {
     render();
-  }, [drawing, result, baseReady, mode]);
+  }, [drawing, result, mode, size]);
   const commit = (next: Drawing) => {
     for (const layer of ["sketch", "labels"] as const) {
       if (next[layer] !== drawing[layer]) {
@@ -168,13 +215,15 @@ export default function App() {
   const down = (e: ReactPointerEvent<HTMLCanvasElement>) => {
     if (
       busy ||
-      !baseReady ||
       pointer.current !== null ||
       (e.pointerType === "mouse" && e.button !== 0)
     )
       return;
     const p = point(e);
-    if (erasing) {
+    if (
+      erasing &&
+      !(mode === "sketch" && drawing.sketch.some((s) => s.image))
+    ) {
       e.currentTarget.setPointerCapture(e.pointerId);
       pointer.current = e.pointerId;
       const next = {
@@ -184,10 +233,10 @@ export default function App() {
           p,
           p,
           Math.max(14, width * 2),
-          WIDTH,
-          HEIGHT,
+          size.width,
+          size.height,
         ),
-        };
+      };
       eraseGesture.current = {
         before: drawing,
         current: next,
@@ -201,7 +250,8 @@ export default function App() {
     pointer.current = e.pointerId;
     draft.current = {
       points: [p],
-      width,
+      width: erasing ? Math.max(28, width * 4) : width,
+      erase: erasing,
       tool: mode === "sketch" ? "draw" : "label",
     };
     render(draft.current);
@@ -217,8 +267,8 @@ export default function App() {
           gesture.last,
           p,
           Math.max(14, width * 2),
-          WIDTH,
-          HEIGHT,
+          size.width,
+          size.height,
         ),
       };
       gesture.last = p;
@@ -275,11 +325,15 @@ export default function App() {
   };
   const clear = () => {
     commit(empty());
+    setDebugView(false);
     setMode("sketch");
     setErasing(false);
   };
   const reset = () => {
+    setColorTarget(null);
+    originalImage.current = null;
     setDrawing(empty());
+    setDebugView(false);
     setPast(emptyHistory());
     setFuture(emptyHistory());
     setResult(null);
@@ -287,135 +341,330 @@ export default function App() {
     setMode("sketch");
     setErasing(false);
   };
-  const refine = () => {
-    if (!result) return;
-    setDrawing({ ...drawing, base: result.fill_image });
-    setPast(emptyHistory());
-    setFuture(emptyHistory());
-    setResult(null);
+  const selectRegion = (event: ReactMouseEvent<HTMLImageElement>) => {
+    if (!result || debugView || busy) return;
+    const image = event.currentTarget;
+    const bounds = image.getBoundingClientRect();
+    const scale = Math.min(
+      bounds.width / image.naturalWidth,
+      bounds.height / image.naturalHeight,
+    );
+    const x =
+      (event.clientX -
+        bounds.left -
+        (bounds.width - image.naturalWidth * scale) / 2) /
+      scale;
+    const y =
+      (event.clientY -
+        bounds.top -
+        (bounds.height - image.naturalHeight * scale) / 2) /
+      scale;
+    if (x < 0 || y < 0 || x >= image.naturalWidth || y >= image.naturalHeight)
+      return;
     setError("");
-    setMode("sketch");
-    setErasing(false);
+    const target = { x: Math.floor(x), y: Math.floor(y) };
+    const sample = document.createElement("canvas");
+    sample.width = sample.height = 1;
+    const context = sample.getContext("2d")!;
+    context.drawImage(image, target.x, target.y, 1, 1, 0, 0, 1, 1);
+    const pixel = context.getImageData(0, 0, 1, 1).data;
+    const color =
+      "#" +
+      Array.from(pixel.slice(0, 3), (value) =>
+        value.toString(16).padStart(2, "0"),
+      ).join("");
+    setColorTarget({
+      ...target,
+      color,
+      anchor: { x: event.clientX, y: event.clientY },
+    });
   };
-  const download = async () => {
-    if (!result || downloading) return;
-    setDownloading(true);
-    setError("");
-    try {
-      const response = await fetch("/api/download", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ image: result.image }),
-      });
-      if (!response.ok)
-        throw new Error("Unable to download the image. Please try again.");
-      const url = URL.createObjectURL(await response.blob());
-      const link = document.createElement("a");
-      const filename = response.headers
-        .get("Content-Disposition")
-        ?.match(/filename\*=UTF-8''(.+)/)?.[1];
-      link.href = url;
-      link.download = filename
-        ? decodeURIComponent(filename)
-        : "colorscribe.png";
-      link.click();
-      setTimeout(() => URL.revokeObjectURL(url), 1000);
-    } catch {
-      setError("Unable to download the image. Please try again.");
-    } finally {
-      setDownloading(false);
-    }
-  };
-  const colorize = async () => {
+  const applyColor = async (
+    target: { x: number; y: number },
+    color: string,
+  ) => {
+    if (!result || !originalImage.current || busy) return;
     setBusy(true);
     setError("");
     try {
-      const response = await fetch("/api/colorize", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          sketch: drawing.sketch,
-          label_strokes: drawing.labels,
-          annotations: [],
-          width: WIDTH,
-          height: HEIGHT,
-          auto_detect: true,
-        }),
-      });
-      if (!response.ok) {
-        const data = await response.json();
-        throw new Error(
-          typeof data.detail === "string"
-            ? data.detail
-            : "Unable to process the drawing. Please try again.",
-        );
-      }
-      const data: Result = await response.json();
-      setResult(data);
-    } catch (e) {
+      const updated = await refineRegion(
+        originalImage.current,
+        result.colored_image,
+        target.x,
+        target.y,
+        color,
+      );
+      setResult({ ...result, colored_image: updated.colored_image });
+    } catch {
       setError(
-        e instanceof TypeError
-          ? "Unable to connect. Please try again."
-          : e instanceof Error
-            ? e.message
-            : "Unable to process the drawing. Please try again.",
+        "Unable to apply this color. Tap inside a closed region and try again.",
       );
     } finally {
       setBusy(false);
     }
   };
+  const colorize = async () => {
+    if (busy || pointer.current !== null) return;
+    if (!drawing.sketch.length) {
+      setError("Draw or import a sketch first.");
+      return;
+    }
+    setBusy(true);
+    setError("");
+    let fallback: ColorizeResult | null = null;
+    const message =
+      "There was an issue with automatic coloring. Please manually refine or retry.";
+    try {
+      const [drawingImage, annotations] = await Promise.all([
+        exportLayer(drawing, "sketch", size),
+        exportLayer(drawing, "labels", size),
+      ]);
+      originalImage.current = drawingImage;
+      const preview = document.createElement("canvas");
+      preview.width = size.width;
+      preview.height = size.height;
+      paint(preview, drawing, "sketch");
+      fallback = {
+        colored_image: preview.toDataURL("image/png").split(",")[1],
+        debug_image: null,
+        regions: [],
+        labels: [],
+        arrows: [],
+        associations: [],
+        warnings: [],
+      };
+      const data = await colorizeLayers(drawingImage, annotations);
+      setResult(data);
+      setDebugView(false);
+      if (
+        data.warnings.length ||
+        !data.associations.some((item) => item.status === "matched")
+      ) {
+        setError(message);
+      }
+    } catch {
+      if (fallback) {
+        setResult(fallback);
+        setDebugView(false);
+      }
+      setError(message);
+    } finally {
+      setBusy(false);
+    }
+  };
+  const importImage = async (file?: File) => {
+    if (!file) return;
+    if (file.size > 8 * 1024 * 1024) {
+      setError("Choose an image under 8 MB.");
+      return;
+    }
+    setBusy(true);
+    setError("");
+    let stage = "reading";
+    try {
+      const contents = await new Promise<ArrayBuffer>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(reader.result as ArrayBuffer);
+        reader.onerror = () => reject(reader.error);
+        reader.onabort = () => reject(new Error("File reading was cancelled."));
+        reader.readAsArrayBuffer(file);
+      });
+      const bytes = new Uint8Array(
+        contents,
+        0,
+        Math.min(12, contents.byteLength),
+      );
+      const signature = String.fromCharCode(...bytes);
+      const type = [137, 80, 78, 71, 13, 10, 26, 10].every(
+        (byte, i) => bytes[i] === byte,
+      )
+        ? "image/png"
+        : bytes[0] === 255 && bytes[1] === 216 && bytes[2] === 255
+          ? "image/jpeg"
+          : signature.startsWith("RIFF") && signature.slice(8) === "WEBP"
+            ? "image/webp"
+            : null;
+      if (!type) {
+        setError("Choose a PNG, JPEG, or WebP image.");
+        return;
+      }
+      stage = "decoding";
+      const image = await new Promise<HTMLImageElement>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onerror = () => reject(new Error("Unable to read the file."));
+        reader.onabort = reader.onerror;
+        reader.onload = () => {
+          const loaded = new Image();
+          loaded.onload = () => resolve(loaded);
+          loaded.onerror = () => reject(new Error("Unable to load the image."));
+          loaded.src = reader.result as string;
+        };
+        reader.readAsDataURL(new Blob([contents], { type }));
+      });
+      commit({
+        ...drawing,
+        sketch: [{ points: [], width: 0, tool: "draw", image }],
+      });
+      setErasing(false);
+    } catch (error) {
+      console.error("Image import failed", {
+        stage,
+        type: file.type,
+        size: file.size,
+        error,
+      });
+      setError(
+        stage === "reading"
+          ? "Chrome could not read this file. Save the image in Downloads, then import it from Files."
+          : "Unable to open this image. Try another PNG, JPG, or WebP file.",
+      );
+    } finally {
+      setBusy(false);
+    }
+  };
+  const menuAction = (action: () => void) => {
+    action();
+    if (resultMenu.current) resultMenu.current.open = false;
+  };
+  const exportDetails = () => {
+    if (!result) return;
+    const { colored_image, debug_image, ...metadata } = result;
+    downloadBlob(
+      new Blob([JSON.stringify(metadata, null, 2)], {
+        type: "application/json",
+      }),
+      "colorscribe-detection.json",
+    );
+  };
   return (
     <div className="app">
       <header>
         <a className="brand" href="/" onClick={(e) => e.preventDefault()}>
-          <Palette size={34} />
+          <span className="brand-icon">
+            <Palette />
+          </span>
           <span>ColorScribe</span>
         </a>
-        <div className="header-right">
-          <span>Draw it. Name it. Color it.</span>
-          <a
-            className="docs-link"
-            href="https://github.com/Avishka-Shamendra/ColorScribe#readme"
-            target="_blank"
-            rel="noreferrer"
-          >
-            Docs
-          </a>
-        </div>
+        <span className="header-tagline">Color your sketches with words!</span>
+        <a
+          className="help-link icon-button"
+          aria-label="Help and documentation"
+          title="Help and documentation"
+          href="https://github.com/Avishka-Shamendra/ColorScribe#readme"
+          target="_blank"
+          rel="noreferrer"
+        >
+          <CircleHelp />
+        </a>
       </header>
       {busy && (
-        <div className="modal-backdrop loading-backdrop">
+        <div className="modal-backdrop">
           <section
             className="loading-dialog"
             role="dialog"
             aria-modal="true"
             aria-labelledby="loading-title"
           >
-            <LoaderCircle className="loading-spinner" size={38} />
-            <h2 id="loading-title">Coloring your sketch</h2>
-            <p>Processing your drawing.</p>
-            <span>Please wait while processing completes.</span>
+            <LoaderCircle className="loading-spinner" size={32} />
+            <h2 id="loading-title">Preparing your drawing</h2>
+            <p>Please wait a moment.</p>
           </section>
         </div>
       )}
+      {colorTarget && (
+        <ColorSliders
+          key={`${colorTarget.x}:${colorTarget.y}:${colorTarget.color}`}
+          anchor={colorTarget.anchor}
+          color={colorTarget.color}
+          onClose={() => setColorTarget(null)}
+          onApply={(color) => {
+            setColorTarget(null);
+            void applyColor(colorTarget, color);
+          }}
+        />
+      )}
       <main inert={busy}>
-        <div className="intro">
-          <h1>
-            {result ? "Your sketch, in color." : "Draw and color your sketch."}
-          </h1>
-          <p>
-            {result
-              ? "Your color notes are removed from the finished artwork."
-              : drawing.base
-                ? "Edit your sketch or color labels, then colorize again."
-                : "Draw your sketch, then use Label for color names and arrows."}
-          </p>
-        </div>
-        {!result && (
-          <div className="toolbar">
-            <div className="tools">
+        <h1 className="sr-only">
+          {result ? "Your drawing in color" : "Draw and color your sketch"}
+        </h1>
+        <input
+          ref={fileInput}
+          className="sr-only"
+          type="file"
+          tabIndex={-1}
+          aria-label="Import a drawing"
+          onChange={async (event) => {
+            const input = event.currentTarget;
+            await importImage(input.files?.[0]);
+            input.value = "";
+          }}
+        />
+        {result ? (
+          <div className="toolbar result-toolbar">
+            <button onClick={reset}>
+              <RotateCcw />
+              Try again
+            </button>
+            <div className="result-options">
               <button
-                disabled={!!result}
+                className="primary"
+                onClick={() => downloadPng(result.colored_image)}
+              >
+                <Download />
+                Download
+              </button>
+              <details
+                className="result-menu"
+                ref={resultMenu}
+                onKeyDown={(e) => {
+                  if (e.key === "Escape") e.currentTarget.open = false;
+                }}
+              >
+                <summary
+                  aria-label="More result options"
+                  title="More result options"
+                >
+                  <MoreVertical />
+                </summary>
+                <div className="menu-items">
+                  <button
+                    disabled={!result.debug_image}
+                    onClick={() =>
+                      menuAction(() => {
+                        setColorTarget(null);
+                        setDebugView(!debugView);
+                      })
+                    }
+                  >
+                    <Eye />
+                    {debugView ? "View colored drawing" : "View debug image"}
+                  </button>
+                  <button
+                    disabled={!result.debug_image}
+                    onClick={() =>
+                      menuAction(() =>
+                        downloadPng(
+                          result.debug_image!,
+                          "colorscribe-debug.png",
+                        ),
+                      )
+                    }
+                  >
+                    <ImageIcon />
+                    Download debug image
+                  </button>
+                  <button onClick={() => menuAction(exportDetails)}>
+                    <FileJson />
+                    Export detection JSON
+                  </button>
+                </div>
+              </details>
+            </div>
+          </div>
+        ) : (
+          <div className="toolbar">
+            <div className="segmented modes" aria-label="Drawing mode">
+              <button
                 aria-pressed={mode === "sketch"}
                 className={mode === "sketch" ? "selected" : ""}
                 onClick={() => {
@@ -434,154 +683,151 @@ export default function App() {
                   setErasing(false);
                 }}
               >
-                <MessageCircle />
-                Label
+                <Paintbrush />
+                Color
               </button>
-              <span className="divider" />
+            </div>
+            <span className="divider" />
+            <div className="segmented" aria-label="Pen tools">
               <button
-                disabled={!!result}
-                className={erasing ? "selected" : ""}
+                className={`icon-button ${!erasing ? "selected" : ""}`}
+                title="Pen"
+                aria-label="Pen"
+                aria-pressed={!erasing}
+                onClick={() => setErasing(false)}
+              >
+                <Pencil />
+              </button>
+              <button
+                className={`icon-button ${erasing ? "selected" : ""}`}
+                title="Erase"
+                aria-label="Erase"
                 aria-pressed={erasing}
-                onClick={() => {
-                  setErasing(!erasing);
-                }}
+                onClick={() => setErasing(true)}
               >
                 <Eraser />
-                Erase
               </button>
+            </div>
+            <select
+              className="stroke-size"
+              aria-label="Stroke size"
+              value={width}
+              onChange={(e) => setWidth(+e.target.value)}
+            >
+              {[1, 2, 4, 6, 8, 12, 16].map((size) => (
+                <option key={size} value={size}>
+                  {size}px
+                </option>
+              ))}
+            </select>
+            <span className="divider" />
+            <div className="history-tools">
               <button
+                className="icon-button"
                 title="Undo"
-                disabled={!past[mode].length || !!result}
+                aria-label="Undo"
+                disabled={!past[mode].length}
                 onClick={undo}
               >
                 <Undo2 />
-                <span className="optional">Undo</span>
               </button>
               <button
+                className="icon-button"
                 title="Redo"
-                disabled={!future[mode].length || !!result}
+                aria-label="Redo"
+                disabled={!future[mode].length}
                 onClick={redo}
               >
                 <Redo2 />
-                <span className="optional">Redo</span>
               </button>
               <button
-                disabled={
-                  !drawing.sketch.length &&
-                  !drawing.labels.length &&
-                  !drawing.base
-                }
+                className="icon-button"
+                title="Clear drawing and color notes"
+                aria-label="Clear all"
+                disabled={!drawing.sketch.length && !drawing.labels.length}
                 onClick={clear}
               >
                 <Trash2 />
-                <span className="optional">Clear all</span>
               </button>
             </div>
-            <label className="stroke-size">
-              Stroke size
-              <input
-                aria-label="Stroke size"
-                type="range"
-                min="1"
-                max="16"
-                value={width}
-                disabled={!!result}
-                onChange={(e) => setWidth(+e.target.value)}
-              />
-              <span>{width}</span>
-            </label>
+            <div className="toolbar-action">
+              {mode === "sketch" ? (
+                <button
+                  className="primary"
+                  onClick={() => fileInput.current?.click()}
+                >
+                  <Upload />
+                  Import
+                </button>
+              ) : (
+                <button className="primary" onClick={colorize}>
+                  <Sparkles />
+                  Colorize
+                </button>
+              )}
+            </div>
           </div>
         )}
+        {!result && (
+          <p
+            className={`color-hint ${mode === "labels" ? "" : "hidden-hint"}`}
+            aria-hidden={mode !== "labels"}
+          >
+            Write a color name beside each region, then draw an arrow pointing
+            inside it.
+          </p>
+        )}
+        {result && !debugView && (
+          <p className="color-hint">Tap a region to adjust its color.</p>
+        )}
         {result ? (
-          <div className="colored-artwork">
-            <img src={result.image} alt="Colored artwork" />
+          <div className={`colored-artwork ${!debugView ? "refining" : ""}`}>
+            <img
+              onClick={selectRegion}
+              draggable={false}
+              src={`data:image/png;base64,${debugView ? result.debug_image : result.colored_image}`}
+              alt={
+                debugView ? "Drawing with detection details" : "Colored drawing"
+              }
+            />
           </div>
         ) : (
-          <div className="canvas-wrap">
-            <canvas
-              ref={sketchCanvas}
-              width={WIDTH}
-              height={HEIGHT}
-              className="sketch-layer"
-              aria-hidden="true"
-            />
-            <canvas
-              ref={canvas}
-              width={WIDTH}
-              height={HEIGHT}
-              aria-label="Sketch, color names, and arrows"
-              onPointerDown={down}
-              onPointerMove={move}
-              onPointerUp={up}
-              onPointerCancel={() => {
-                if (eraseGesture.current)
-                  setDrawing(eraseGesture.current.before);
-                eraseGesture.current = null;
-                draft.current = null;
-                pointer.current = null;
-                render();
-              }}
-            />
-            {!drawing.sketch.length &&
-              !drawing.labels.length &&
-              !drawing.base && (
+          <div className="canvas-card">
+            <div className="canvas-wrap" ref={canvasPanel}>
+              <canvas
+                ref={sketchCanvas}
+                width={size.width}
+                height={size.height}
+                className="sketch-layer"
+                aria-hidden="true"
+              />
+              <canvas
+                ref={canvas}
+                width={size.width}
+                height={size.height}
+                aria-label="Drawing, color names, and arrows"
+                onPointerDown={down}
+                onPointerMove={move}
+                onPointerUp={up}
+                onPointerCancel={() => {
+                  if (eraseGesture.current)
+                    setDrawing(eraseGesture.current.before);
+                  eraseGesture.current = null;
+                  draft.current = null;
+                  pointer.current = null;
+                  render();
+                }}
+              />
+              {!drawing.sketch.length && !drawing.labels.length && (
                 <div className="canvas-placeholder">
-                  <div className="pencil-mark">
-                    <Pencil size={38} />
-                  </div>
-                  <h2>A blank page, all yours.</h2>
-                  <p>
-                    Draw a shape. Write a color.
-                    <br />
-                    Point to it with an arrow.
-                  </p>
+                  A little sketch, a little magic.
                 </div>
               )}
-            <span className="canvas-note">
-              {erasing
-                ? `Drag to erase strokes from the ${mode === "sketch" ? "Draw" : "Label"} layer.`
-                : mode === "labels"
-                  ? "Write color names and draw arrows with the same pen."
-                  : "Draw your sketch, then switch to Label to add colors."}
-            </span>
+            </div>
           </div>
         )}
         <div role="status" aria-live="polite">
-          {error && (
-            <div className="error">
-              <p>{error}</p>
-            </div>
-          )}
-          {busy && (
-            <p className="status">
-              Processing your drawing…
-            </p>
-          )}
-        </div>
-        <div
-          className={`actions ${result ? "result-actions" : "editing-actions"}`}
-        >
-          <button
-            className="primary"
-            disabled={!baseReady}
-            onClick={result ? refine : colorize}
-          >
-            {result ? <Pencil /> : <Sparkles />}
-            {busy ? "Coloring…" : result ? "Refine" : "Colorize"}
-            {!result && <ArrowRight className="action-arrow" />}
-          </button>
-          {result && (
-            <button onClick={reset}>
-              <RotateCcw />
-              Try again
-            </button>
-          )}
-          {result ? (
-            <button onClick={download} disabled={downloading}>
-              <Download />
-              {downloading ? "Downloading…" : "Download PNG"}
-            </button>
-          ) : null}
+          {error && <p className="error">{error}</p>}
         </div>
       </main>
     </div>

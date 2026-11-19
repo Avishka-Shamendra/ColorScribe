@@ -1,0 +1,85 @@
+import re
+from itertools import combinations
+
+import numpy as np
+from matplotlib.colors import CSS4_COLORS
+from rapidfuzz import fuzz, process
+
+from config import OCRConfig
+from schemas import Label, Text
+
+
+def match_color(text: str, cutoff: float, fuzzy: bool = True):
+    name = re.sub(r'[^a-z]', '', text.lower())
+    if name in CSS4_COLORS:
+        return name, 'exact', 100.0
+    if not fuzzy or len(name) < 4:
+        return None
+    matches = process.extract(name, CSS4_COLORS.keys(), scorer=fuzz.ratio, limit=2, score_cutoff=cutoff)
+    if not matches:
+        return None
+    best, score, _ = matches[0]
+    if len(matches) > 1 and score-matches[1][1] < 5 and CSS4_COLORS[best] != CSS4_COLORS[matches[1][0]]:
+        return None
+    return best, 'corrected', round(score, 1)
+
+
+def same_line(a: Text, b: Text) -> bool:
+    x1, y1, x2, y2 = a.bbox
+    u1, v1, u2, v2 = b.bbox
+    height = max(y2-y1, v2-v1)
+    overlap = max(0, min(y2, v2)-max(y1, v1))
+    return (height > 0 and -.35*height <= u1-x2 <= 1.5*height
+            and abs((y1+y2-v1-v2)/2) <= .55*height
+            and overlap >= .25*min(y2-y1, v2-v1))
+
+
+def group_text(raw: list[Text], config: OCRConfig) -> list[Label]:
+    options = []
+    for size in (3, 2, 1):
+        for group in combinations(raw, size):
+            ordered = sorted(group, key=lambda item: item.bbox[0])
+            if not all(same_line(a, b) for a, b in zip(ordered, ordered[1:])):
+                continue
+            match = match_color(''.join(item.text for item in ordered), config.fuzzy_cutoff)
+            if not match:
+                continue
+            if size > 1 and match[1] == 'corrected' and any(match_color(item.text, config.fuzzy_cutoff, False) for item in ordered):
+                continue
+            priority = (4 if size > 1 else 3) if match[1] == 'exact' else (2 if size > 1 else 1)
+            options.append((priority, ordered, match))
+    used, labels = set(), []
+    for _, group, (name, kind, score) in sorted(options, key=lambda option: (-option[0], -len(option[1]), -option[2][2])):
+        ids = {item.id for item in group}
+        if used & ids:
+            continue
+        boxes = np.array([item.bbox for item in group])
+        labels.append(Label(id='', text=' '.join(item.text for item in group), color=name,
+            hex=CSS4_COLORS[name].lower(), match_type='merged' if len(group) > 1 else kind,
+            match_score=score, confidence=round(float(np.mean([item.confidence for item in group])), 4),
+            bbox=(*boxes[:, :2].min(axis=0), *boxes[:, 2:].max(axis=0)), source_ids=sorted(ids)))
+        used.update(ids)
+    labels.sort(key=lambda item: (item.bbox[1], item.bbox[0]))
+    for i, label in enumerate(labels, 1):
+        label.id = f'L{i}'
+    return labels
+
+
+def detect_colors(annotations: np.ndarray, reader, config: OCRConfig) -> tuple[list[Label], list[Text], list[str]]:
+    detected = reader.readtext(annotations, detail=1, paragraph=False,
+                               width_ths=config.width_ths, add_margin=config.add_margin)
+    height, width = annotations.shape[:2]
+    raw = []
+    for polygon, text, confidence in detected:
+        points = np.rint(polygon).astype(int)
+        bbox = (max(0, int(points[:, 0].min())), max(0, int(points[:, 1].min())),
+                min(width, int(points[:, 0].max())+1), min(height, int(points[:, 1].max())+1))
+        if bbox[0] < bbox[2] and bbox[1] < bbox[3]:
+            raw.append(Text(id=f'T{len(raw)+1}', text=text, confidence=round(float(confidence), 4), bbox=bbox))
+    # Bound fragment combinations on unusually dense annotation layers.
+    if len(raw) > 100:
+        return [], raw, ['Too many text fragments. Use fewer, more separated color notes.']
+    labels = group_text(raw, config)
+    used = {source for label in labels for source in label.source_ids}
+    warnings = [f'Could not resolve a color from "{item.text}".' for item in raw if item.id not in used]
+    return labels, raw, warnings
