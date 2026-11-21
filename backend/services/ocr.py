@@ -1,12 +1,53 @@
 import re
 from itertools import combinations
 
+import easyocr
 import numpy as np
+import torch
+from PIL import Image, ImageOps
+from transformers import TrOCRProcessor, VisionEncoderDecoderModel
 from matplotlib.colors import CSS4_COLORS
 from rapidfuzz import fuzz, process
 
 from config import OCRConfig
 from schemas import Label, Text
+
+
+class HandwritingReader:
+    def __init__(self, config: OCRConfig):
+        self.detector = easyocr.Reader(['en'], gpu=config.gpu, recognizer=False, verbose=False)
+        self.processor = TrOCRProcessor.from_pretrained(config.model)
+        self.model = VisionEncoderDecoderModel.from_pretrained(config.model, use_safetensors=True)
+        self.model.to(self.detector.device).eval()
+
+    def readtext(self, image, *, width_ths, add_margin, **kwargs):
+        horizontal, free = self.detector.detect(image, width_ths=width_ths, add_margin=0)
+        polygons = [np.array([[x1, y1], [x2, y1], [x2, y2], [x1, y2]])
+                    for x1, x2, y1, y2 in horizontal[0]]
+        polygons.extend(np.asarray(box) for box in free[0])
+        height, width = image.shape[:2]
+        results = []
+        for polygon in polygons:
+            x1, y1 = np.floor(polygon.min(axis=0)).astype(int)
+            x2, y2 = np.ceil(polygon.max(axis=0)).astype(int) + 1
+            padding = max(2, round((y2-y1)*add_margin))
+            crop = image[max(0, y1-padding):min(height, y2+padding),
+                         max(0, x1-padding):min(width, x2+padding)]
+            if not crop.size:
+                continue
+            crop = Image.fromarray(crop[:, :, ::-1]).convert('RGB')
+            size = self.processor.image_processor.size
+            crop = ImageOps.pad(crop, (size['width'], size['height']), color='white')
+            pixels = self.processor(images=crop, return_tensors='pt').pixel_values.to(self.model.device)
+            with torch.inference_mode():
+                output = self.model.generate(pixels, max_new_tokens=32, return_dict_in_generate=True,
+                                             output_scores=True, num_beams=1, do_sample=False)
+                scores = self.model.compute_transition_scores(output.sequences, output.scores,
+                                                              normalize_logits=True)
+            text = self.processor.batch_decode(output.sequences, skip_special_tokens=True)[0].strip()
+            confidence = float(scores.mean().exp().item()) if scores.numel() else 0.0
+            results.append((polygon, text, confidence))
+        return results
 
 
 def match_color(text: str, cutoff: float, fuzzy: bool = True):

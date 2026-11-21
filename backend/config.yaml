@@ -6,10 +6,11 @@ regions:
   gap_size_px: 10 # closing kernel size; zero disables
 
 ocr:
+  model: microsoft/trocr-base-handwritten # handwriting recognizer
   gpu: false # use gpu inference
-  width_ths: 1.2 # text merging distance
+  width_ths: 0.5 # text merging distance
   add_margin: 0.15 # text box padding
-  fuzzy_cutoff: 60 # minimum color similarity
+  fuzzy_cutoff: 50 # minimum color similarity
 
 arrows:
   join_gap_px: 15 # closing kernel size; zero disables

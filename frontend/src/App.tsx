@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import ColorSliders from "./ColorSliders";
+import HelpGuide from "./HelpGuide";
 import { eraseSweep } from "./lib/erase";
 import {
   colorizeLayers,
@@ -17,6 +18,7 @@ import {
   Paintbrush,
   Upload,
   CircleHelp,
+  Github,
   MoreVertical,
   Eye,
   FileJson,
@@ -122,11 +124,13 @@ function exportLayer(
 }
 
 export default function App() {
+  const [helpOpen, setHelpOpen] = useState(false);
   const [drawing, setDrawing] = useState<Drawing>(empty);
   const [past, setPast] = useState<History>(emptyHistory),
     [future, setFuture] = useState<History>(emptyHistory);
   const [mode, setMode] = useState<Layer>("sketch");
   const [erasing, setErasing] = useState(false);
+  const sketchLocked = mode === "sketch" && drawing.sketch.some((s) => s.image);
   const [width, setWidth] = useState(4);
   const [result, setResult] = useState<ColorizeResult | null>(null);
   const [debugView, setDebugView] = useState(false);
@@ -215,15 +219,13 @@ export default function App() {
   const down = (e: ReactPointerEvent<HTMLCanvasElement>) => {
     if (
       busy ||
+      sketchLocked ||
       pointer.current !== null ||
       (e.pointerType === "mouse" && e.button !== 0)
     )
       return;
     const p = point(e);
-    if (
-      erasing &&
-      !(mode === "sketch" && drawing.sketch.some((s) => s.image))
-    ) {
+    if (erasing) {
       e.currentTarget.setPointerCapture(e.pointerId);
       pointer.current = e.pointerId;
       const next = {
@@ -366,6 +368,8 @@ export default function App() {
     const sample = document.createElement("canvas");
     sample.width = sample.height = 1;
     const context = sample.getContext("2d")!;
+    context.fillStyle = "white";
+    context.fillRect(0, 0, 1, 1);
     context.drawImage(image, target.x, target.y, 1, 1, 0, 0, 1, 1);
     const pixel = context.getImageData(0, 0, 1, 1).data;
     const color =
@@ -505,6 +509,7 @@ export default function App() {
         ...drawing,
         sketch: [{ points: [], width: 0, tool: "draw", image }],
       });
+      setMode("labels");
       setErasing(false);
     } catch (error) {
       console.error("Image import failed", {
@@ -546,17 +551,28 @@ export default function App() {
           <span>ColorScribe</span>
         </a>
         <span className="header-tagline">Color your sketches with words!</span>
-        <a
-          className="help-link icon-button"
-          aria-label="Help and documentation"
-          title="Help and documentation"
-          href="https://github.com/Avishka-Shamendra/ColorScribe#readme"
-          target="_blank"
-          rel="noreferrer"
-        >
-          <CircleHelp />
-        </a>
+        <nav className="header-actions" aria-label="Help and documentation">
+          <a
+            className="docs-link icon-button"
+            href="https://github.com/Avishka-Shamendra/ColorScribe#readme"
+            target="_blank"
+            rel="noreferrer"
+            aria-label="Docs on GitHub"
+          >
+            <Github size={20} />
+          </a>
+          <button
+            className="help-link icon-button"
+            aria-label="Help"
+            title="How to use ColorScribe"
+            disabled={busy}
+            onClick={() => setHelpOpen(true)}
+          >
+            <CircleHelp />
+          </button>
+        </nav>
       </header>
+      {helpOpen && <HelpGuide onClose={() => setHelpOpen(false)} />}
       {busy && (
         <div className="modal-backdrop">
           <section
@@ -693,6 +709,7 @@ export default function App() {
                 className={`icon-button ${!erasing ? "selected" : ""}`}
                 title="Pen"
                 aria-label="Pen"
+                disabled={sketchLocked}
                 aria-pressed={!erasing}
                 onClick={() => setErasing(false)}
               >
@@ -702,6 +719,7 @@ export default function App() {
                 className={`icon-button ${erasing ? "selected" : ""}`}
                 title="Erase"
                 aria-label="Erase"
+                disabled={sketchLocked}
                 aria-pressed={erasing}
                 onClick={() => setErasing(true)}
               >
@@ -776,9 +794,6 @@ export default function App() {
             Write a color name beside each region, then draw an arrow pointing
             inside it.
           </p>
-        )}
-        {result && !debugView && (
-          <p className="color-hint">Tap a region to adjust its color.</p>
         )}
         {result ? (
           <div className={`colored-artwork ${!debugView ? "refining" : ""}`}>

@@ -20,6 +20,7 @@ class RegionConfig(Section):
 
 
 class OCRConfig(Section):
+    model: str = Field(min_length=1)
     gpu: bool
     width_ths: float = Field(gt=0)
     add_margin: float = Field(ge=0, le=1)
