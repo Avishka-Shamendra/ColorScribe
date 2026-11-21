@@ -130,6 +130,7 @@ export default function App() {
     [future, setFuture] = useState<History>(emptyHistory);
   const [mode, setMode] = useState<Layer>("sketch");
   const [erasing, setErasing] = useState(false);
+  const sketchLocked = mode === "sketch" && drawing.sketch.some((s) => s.image);
   const [width, setWidth] = useState(4);
   const [result, setResult] = useState<ColorizeResult | null>(null);
   const [debugView, setDebugView] = useState(false);
@@ -218,15 +219,13 @@ export default function App() {
   const down = (e: ReactPointerEvent<HTMLCanvasElement>) => {
     if (
       busy ||
+      sketchLocked ||
       pointer.current !== null ||
       (e.pointerType === "mouse" && e.button !== 0)
     )
       return;
     const p = point(e);
-    if (
-      erasing &&
-      !(mode === "sketch" && drawing.sketch.some((s) => s.image))
-    ) {
+    if (erasing) {
       e.currentTarget.setPointerCapture(e.pointerId);
       pointer.current = e.pointerId;
       const next = {
@@ -510,6 +509,7 @@ export default function App() {
         ...drawing,
         sketch: [{ points: [], width: 0, tool: "draw", image }],
       });
+      setMode("labels");
       setErasing(false);
     } catch (error) {
       console.error("Image import failed", {
@@ -709,6 +709,7 @@ export default function App() {
                 className={`icon-button ${!erasing ? "selected" : ""}`}
                 title="Pen"
                 aria-label="Pen"
+                disabled={sketchLocked}
                 aria-pressed={!erasing}
                 onClick={() => setErasing(false)}
               >
@@ -718,6 +719,7 @@ export default function App() {
                 className={`icon-button ${erasing ? "selected" : ""}`}
                 title="Erase"
                 aria-label="Erase"
+                disabled={sketchLocked}
                 aria-pressed={erasing}
                 onClick={() => setErasing(true)}
               >

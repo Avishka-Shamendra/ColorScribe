@@ -2,7 +2,6 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from threading import Lock
 
-import easyocr
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
@@ -10,6 +9,15 @@ from starlette.concurrency import run_in_threadpool
 
 from api.routes import MAX_IMAGE_BYTES, router
 from config import settings
+from services.ocr import HandwritingReader
+
+
+class FrontendFiles(StaticFiles):
+    async def get_response(self, path, scope):
+        response = await super().get_response(path, scope)
+        if response.headers.get('content-type', '').startswith('text/html'):
+            response.headers['Cache-Control'] = 'no-store'
+        return response
 
 
 class UploadLimit:
@@ -36,16 +44,17 @@ class UploadLimit:
 async def lifespan(app: FastAPI):
     app.state.config = settings
     app.state.processing_lock = Lock()
-    app.state.reader = await run_in_threadpool(easyocr.Reader, ['en'], gpu=settings.ocr.gpu, verbose=False)
+    app.state.reader = await run_in_threadpool(HandwritingReader, settings.ocr)
     yield
     app.state.reader = None
 
 
 app = FastAPI(title='ColorScribe', lifespan=lifespan, redoc_url=None)
+
 app.add_middleware(CORSMiddleware, allow_origins=['http://localhost:5173'],
                    allow_methods=['GET', 'POST'], allow_headers=['Content-Type'])
 app.add_middleware(UploadLimit)
 app.include_router(router)
 frontend = Path(__file__).resolve().parents[1] / 'frontend' / 'dist'
 if frontend.is_dir():
-    app.mount('/', StaticFiles(directory=frontend, html=True), name='frontend')
+    app.mount('/', FrontendFiles(directory=frontend, html=True), name='frontend')

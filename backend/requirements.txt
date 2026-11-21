@@ -6,5 +6,7 @@ opencv-python==4.14.0.94
 opencv-python-headless==4.14.0.94
 numpy>=2,<3
 easyocr>=1.7,<2
+transformers>=4.57,<5
+Pillow>=10,<13
 matplotlib>=3.9,<4
 rapidfuzz>=3,<4

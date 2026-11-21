@@ -149,3 +149,45 @@ def test_canvas_frame_encloses_background_without_false_splits():
     found, masks = regions.detect(drawing, settings.regions)
     assert len(found) == 1
     assert masks[50, 50] == masks[150, 150] != 0
+
+
+def test_handwriting_crops_keep_detector_coordinates():
+    from types import SimpleNamespace
+    import torch
+
+    crops = []
+
+    class Detector:
+        def detect(self, image, **kwargs):
+            assert kwargs['add_margin'] == 0
+            return [[[0, 50, 0, 20], [70, 110, 0, 20]]], [[]]
+
+    class Processor:
+        image_processor = SimpleNamespace(size={'width': 384, 'height': 384})
+
+        def __call__(self, images, **kwargs):
+            crops.append(np.asarray(images))
+            return SimpleNamespace(pixel_values=torch.zeros(1))
+
+        def batch_decode(self, *args, **kwargs):
+            return ['light' if len(crops) == 1 else 'blue']
+
+    class Model:
+        device = 'cpu'
+
+        def generate(self, *args, **kwargs):
+            return SimpleNamespace(sequences=torch.tensor([[1]]), scores=())
+
+        def compute_transition_scores(self, *args, **kwargs):
+            return torch.tensor([[-.1]])
+
+    reader = ocr.HandwritingReader.__new__(ocr.HandwritingReader)
+    reader.detector, reader.processor, reader.model = Detector(), Processor(), Model()
+    image = np.full((60, 140, 3), 255, np.uint8)
+    image[5:15, 5:45] = (255, 0, 0)
+    labels, raw, warnings = ocr.detect_colors(image, reader, settings.ocr)
+    assert [item.bbox for item in raw] == [(0, 0, 51, 21), (70, 0, 111, 21)]
+    assert labels[0].color == 'lightblue' and labels[0].bbox == (0, 0, 111, 21)
+    assert not warnings and all(crop.shape == (384, 384, 3) for crop in crops)
+    assert crops[0][192, 192, 2] > crops[0][192, 192, 0]
+    assert ocr.match_color('Reed', settings.ocr.fuzzy_cutoff)[0] == 'red'

@@ -16,7 +16,7 @@ npm --prefix frontend run build
 uvicorn main:app --app-dir backend --host 0.0.0.0 --port 8000
 ```
 
-Open `http://localhost:8000` or `http://YOUR_LAN_IP:8000` on the same network. EasyOCR initializes at startup and downloads its English weights if missing.
+Open `http://localhost:8000` or `http://YOUR_LAN_IP:8000` on the same network.
 
 `POST /api/colorize` accepts multipart `drawing` and `annotations` PNG files with matching dimensions, plus optional `debug=true`. It returns base64 `colored_image`, optional `debug_image`, regions, labels, arrows, associations, and warnings. `GET /health` reports OCR readiness. API docs: `/docs`.
 
