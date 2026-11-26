@@ -178,7 +178,14 @@ header {
   height: 40px;
   background: var(--border);
 }
+.stroke-menu {
+  position: relative;
+}
 .stroke-size {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  list-style: none;
   border: 0;
   border-radius: 10px;
   background: transparent;
@@ -186,6 +193,35 @@ header {
   min-height: 48px;
   padding: 8px 12px;
   cursor: pointer;
+}
+.stroke-size::-webkit-details-marker {
+  display: none;
+}
+.stroke-slider {
+  position: absolute;
+  top: calc(100% + 8px);
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 220px;
+  padding: 16px;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--card);
+  box-shadow: 0 8px 24px #293a311a;
+}
+.stroke-slider input {
+  min-width: 0;
+  width: 100%;
+  accent-color: var(--primary);
+}
+.stroke-slider output {
+  min-width: 32px;
+  color: var(--primary);
+  font-size: 14px;
 }
 .hidden-hint {
   visibility: hidden;
@@ -704,4 +740,27 @@ h2 {
   .help-heading h2 {
     font-size: 18px;
   }
+}
+
+.coloring-error-dialog {
+  width: min(420px, calc(100vw - 32px));
+  padding: 24px;
+  border: 1px solid var(--border);
+  border-radius: 20px;
+  background: var(--card);
+  color: var(--text);
+}
+.coloring-error-dialog::backdrop {
+  background: #293a3155;
+}
+.coloring-error-dialog p {
+  color: var(--muted);
+  line-height: 1.5;
+}
+.coloring-error-actions {
+  display: flex;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-top: 20px;
 }

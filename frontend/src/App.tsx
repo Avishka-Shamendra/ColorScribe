@@ -15,6 +15,7 @@ import type {
 } from "react";
 import {
   Pencil,
+  ChevronDown,
   Paintbrush,
   Upload,
   CircleHelp,
@@ -125,6 +126,12 @@ function exportLayer(
 
 export default function App() {
   const [helpOpen, setHelpOpen] = useState(false);
+  const [coloringError, setColoringError] = useState("");
+  const errorDialog = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    if (coloringError) errorDialog.current?.showModal();
+    else errorDialog.current?.close();
+  }, [coloringError]);
   const [drawing, setDrawing] = useState<Drawing>(empty);
   const [past, setPast] = useState<History>(emptyHistory),
     [future, setFuture] = useState<History>(emptyHistory);
@@ -332,6 +339,7 @@ export default function App() {
     setErasing(false);
   };
   const reset = () => {
+    setColoringError("");
     setColorTarget(null);
     originalImage.current = null;
     setDrawing(empty());
@@ -416,8 +424,7 @@ export default function App() {
     setBusy(true);
     setError("");
     let fallback: ColorizeResult | null = null;
-    const message =
-      "There was an issue with automatic coloring. Please manually refine or retry.";
+    setColoringError("");
     try {
       const [drawingImage, annotations] = await Promise.all([
         exportLayer(drawing, "sketch", size),
@@ -444,14 +451,28 @@ export default function App() {
         data.warnings.length ||
         !data.associations.some((item) => item.status === "matched")
       ) {
-        setError(message);
+        const statuses = data.associations.map((item) => item.status);
+        const reason = !data.regions.length
+          ? "We couldn't find an area to fill. Check that the outlines are closed."
+          : !data.labels.length
+            ? "We couldn't read the color names."
+            : statuses.includes("conflicting_colors")
+              ? "Different color names point to the same area."
+              : statuses.includes("ambiguous_arrow") || statuses.includes("ambiguous_region")
+                ? "Some arrows could point to more than one color or area."
+                : statuses.includes("no_arrow") || statuses.includes("no_region")
+                  ? "We couldn't connect some color names and arrows to an area."
+                  : "Some color notes or arrows couldn't be matched.";
+        setColoringError(reason);
       }
-    } catch {
+    } catch (error) {
       if (fallback) {
         setResult(fallback);
         setDebugView(false);
       }
-      setError(message);
+      setColoringError(error instanceof TypeError
+        ? "We couldn't connect to the coloring service. Check your connection and that the app is running."
+        : "Automatic coloring couldn't finish. Your drawing is still here.");
     } finally {
       setBusy(false);
     }
@@ -573,6 +594,28 @@ export default function App() {
         </nav>
       </header>
       {helpOpen && <HelpGuide onClose={() => setHelpOpen(false)} />}
+      <dialog
+        ref={errorDialog}
+        className="coloring-error-dialog"
+        aria-labelledby="coloring-error-title"
+        aria-describedby="coloring-error-message"
+        onCancel={() => setColoringError("")}
+      >
+        <h2 id="coloring-error-title">Automatic coloring needs a hand</h2>
+        <p id="coloring-error-message">{coloringError}</p>
+        <p>
+          Choose <strong>Try again</strong> to clear the drawing and start fresh
+          {result ? (
+            <>, or choose <strong>Adjust manually</strong> and tap an area to change its color.</>
+          ) : "."}
+        </p>
+        <div className="coloring-error-actions">
+          <button onClick={() => setColoringError("")}>
+            {result ? "Adjust manually" : "Close"}
+          </button>
+          <button className="primary" onClick={reset}>Try again</button>
+        </div>
+      </dialog>
       {busy && (
         <div className="modal-backdrop">
           <section
@@ -726,18 +769,34 @@ export default function App() {
                 <Eraser />
               </button>
             </div>
-            <select
-              className="stroke-size"
-              aria-label="Stroke size"
-              value={width}
-              onChange={(e) => setWidth(+e.target.value)}
+            <details
+              className="stroke-menu"
+              onBlur={(e) => {
+                if (!e.currentTarget.contains(e.relatedTarget)) e.currentTarget.open = false;
+              }}
+              onKeyDown={(e) => {
+                if (e.key === "Escape") {
+                  e.currentTarget.open = false;
+                  e.currentTarget.querySelector("summary")?.focus();
+                }
+              }}
             >
-              {[1, 2, 4, 6, 8, 12, 16].map((size) => (
-                <option key={size} value={size}>
-                  {size}px
-                </option>
-              ))}
-            </select>
+              <summary className="stroke-size" aria-label="Stroke size">
+                {width}px <ChevronDown size={16} />
+              </summary>
+              <div className="stroke-slider">
+                <input
+                  type="range"
+                  aria-label="Stroke width"
+                  min={1}
+                  max={16}
+                  step={1}
+                  value={width}
+                  onChange={(e) => setWidth(+e.target.value)}
+                />
+                <output>{width}px</output>
+              </div>
+            </details>
             <span className="divider" />
             <div className="history-tools">
               <button
