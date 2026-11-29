@@ -4,7 +4,7 @@ from typing import Annotated
 import yaml
 from pydantic import BaseModel, ConfigDict, Field
 
-
+# Define config classes
 Kernel = Annotated[int, Field(ge=0, le=51)]
 
 class Section(BaseModel):

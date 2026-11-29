@@ -14,7 +14,7 @@ router = APIRouter()
 MAX_IMAGE_BYTES = 8 * 1024 * 1024
 MultiPartParser.spool_max_size = 2 * MAX_IMAGE_BYTES
 
-
+# Validate and decode a png image into bgr format.
 def decode_png(data: bytes, name: str) -> np.ndarray:
     if len(data) > MAX_IMAGE_BYTES:
         raise HTTPException(413, f'{name} must be smaller than 8 MB.')
@@ -38,7 +38,7 @@ def decode_png(data: bytes, name: str) -> np.ndarray:
         raise HTTPException(400, f'{name} has an unsupported pixel format.')
     return image
 
-
+# Check if the handwriting recognition model is up and ready
 @router.get('/health')
 def health(request: Request):
     ready = getattr(request.app.state, 'reader', None) is not None
@@ -46,7 +46,7 @@ def health(request: Request):
         raise HTTPException(503, 'Handwriting recognition is not ready.')
     return {'status': 'ok', 'ocr_ready': True}
 
-
+# Main api endpoint route for colorizing
 @router.post('/api/colorize', response_model=ColorizeResponse)
 def create_result(request: Request, drawing: Annotated[bytes, File()], annotations: Annotated[bytes, File()],
                   debug: Annotated[bool, Form()] = False):
@@ -60,7 +60,7 @@ def create_result(request: Request, drawing: Annotated[bytes, File()], annotatio
     with request.app.state.processing_lock:
         return colorize(drawing_image, annotation_image, reader, request.app.state.config, debug)
 
-
+# The endpoint to refine and the color of a selected enclosed region
 @router.post('/api/refine', response_model=RefineResponse)
 def refine_result(request: Request, drawing: Annotated[bytes, File()], colored: Annotated[bytes, File()],
                   x: Annotated[int, Form(ge=0)], y: Annotated[int, Form(ge=0)],

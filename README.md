@@ -2,22 +2,20 @@
 
 Turn handwritten color names and arrows into a colored drawing.
 
-1. Draw a sketch or import a PNG, JPG, or WebP image.
-2. Switch to **Color**, write color names, and draw arrows pointing inside the regions to fill. Imported images switch to Color automatically.
-3. Select **Colorize** to fill the regions. Color notes are removed from the result.
-4. Tap a region to adjust Hue, Saturation, or Brightness, then select **Done**.
-
-**Download** saves the result. **Try again** starts a new drawing.
+1. Step 1: **Draw** a sketch or import a sketch.
+2. Step 2: Switch to **Color**, write color names, and draw arrows pointing inside the regions to fill.
+3. Step 3: Select **Colorize** to fill the regions.
 
 ![Color labels and arrows beside the colored result](frontend/public/color-guide.svg)
 
 ## Running ColorScribe
 
-A tablet is recommended for drawing and handwriting. Run the app on your computer and open it on your tablet over the same Wi-Fi network.
+- A tablet is recommended for drawing and handwriting. 
+- Run the app on your computer and open it on your tablet over the same Wi-Fi network.
 
 ### Run locally
 
-Install Python and Node.js, then run these commands from the project folder:
+Install Python and Node.js;
 
 ```sh
 python3 -m venv .venv
@@ -27,8 +25,7 @@ npm --prefix frontend install
 npm --prefix frontend run build
 uvicorn main:app --app-dir backend --host 0.0.0.0 --port 8000
 ```
-
-The first startup downloads the OCR model weights. Wait for application startup to complete before opening the app.
+Wait for application startup to complete before opening the app.
 
 ### Open on your computer or tablet
 

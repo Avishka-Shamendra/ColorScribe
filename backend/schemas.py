@@ -7,7 +7,7 @@ from pydantic import BaseModel
 Point = tuple[int, int]
 Box = tuple[int, int, int, int]
 
-
+# Define model classes
 class Region(BaseModel):
     id: str
     area: int

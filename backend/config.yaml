@@ -13,7 +13,7 @@ ocr:
   fuzzy_cutoff: 50 # minimum color similarity
 
 arrows:
-  join_gap_px: 15 # closing kernel size; zero disables
+  join_gap_px: 15 # closing kernel size, zero disables
 
 association:
   tip_search_radius_px: 12 # boundary search distance
