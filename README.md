@@ -16,7 +16,7 @@ backend/
   main.py            Starting the app and serving the frontend
   api/routes.py      Lists all api endpoints
   pipeline.py        Arranages the main phases in coloring process in order
-  services/          Each phase has it owen service (OCR, arrows, regions, matching, and rendering)
+  services/          Each phase has it own service (OCR, arrows, regions, matching, and rendering)
   schemas.py         Class definitions
   config.yaml        Tunable configurations related to models used
   config.py          Configuration classes
