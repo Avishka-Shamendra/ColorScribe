@@ -13,10 +13,12 @@ from schemas import Arrow, ArrowCandidate, Label, Text
 from services import association, ocr, regions, rendering
 
 
+# Encoding images into PNG bytes for testing
 def png(image):
     return cv2.imencode('.png', image)[1].tobytes()
 
 
+# Testing nested region detection and outline preservation
 def test_regions_preserve_nested_shapes_and_outlines():
     image = np.full((200, 200, 3), 255, np.uint8)
     cv2.rectangle(image, (20, 20), (180, 180), (0, 0, 0), 3)
@@ -34,6 +36,7 @@ def test_regions_preserve_nested_shapes_and_outlines():
     assert np.array_equal(colored[image[:,:,0] == 0], image[image[:,:,0] == 0])
 
 
+# Testing multiword color names and fuzzy matching
 def test_multiword_colors_and_fuzzy_fragments():
     raw = [Text(id='T1',text='light',confidence=.9,bbox=(10,10,60,35)),
            Text(id='T2',text='blue',confidence=.9,bbox=(70,10,110,35)),
@@ -44,6 +47,7 @@ def test_multiword_colors_and_fuzzy_fragments():
     assert ocr.match_color('sandwich',80) is None
 
 
+# Testing ambiguous arrows pointing between regions
 def test_boundary_between_regions_stays_uncolored():
     masks = np.zeros((100,100),np.int32)
     masks[10:90,10:50] = 1
@@ -55,6 +59,7 @@ def test_boundary_between_regions_stays_uncolored():
     assert target is None and status == 'ambiguous_region'
 
 
+# Testing PNG transparency handling and configuration validation
 def test_png_alpha_and_config_validation():
     image=np.zeros((20,20,4),np.uint8)
     assert np.all(decode_png(png(image),'Drawing') == 255)
@@ -63,6 +68,7 @@ def test_png_alpha_and_config_validation():
         Settings.model_validate(bad)
 
 
+# Testing API input validation and empty annotations
 def test_multipart_api_validation_and_empty_annotations(monkeypatch):
     class Reader:
         def readtext(self, *args, **kwargs):
@@ -85,6 +91,7 @@ def test_multipart_api_validation_and_empty_annotations(monkeypatch):
     assert client.post('/api/colorize',files={'drawing':('large.png',b'0'*(16*1024*1024+1)), 'annotations':files['annotations']}).status_code == 413
 
 
+# Testing color refinement and preservation of other regions
 def test_stateless_refinement_preserves_other_regions(monkeypatch):
     monkeypatch.setattr(app.state, 'config', settings, raising=False)
     client = TestClient(app)
@@ -120,6 +127,7 @@ def test_stateless_refinement_preserves_other_regions(monkeypatch):
     assert request(final, 40, 40, '#0000ff', original[:100]).status_code == 400
 
 
+# Testing region separation using canvas boundaries
 @pytest.mark.parametrize('start,end,first,second', [
     ((0, 100), (199, 100), (50, 50), (150, 150)),
     ((100, 0), (100, 199), (50, 50), (150, 150)),
@@ -140,6 +148,7 @@ def test_canvas_edges_enclose_separate_regions(start, end, first, second):
     assert np.array_equal(output[drawing[:, :, 0] == 0], drawing[drawing[:, :, 0] == 0])
 
 
+# Testing background region detection without false separation
 def test_canvas_frame_encloses_background_without_false_splits():
     drawing = np.full((200, 200, 3), 255, np.uint8)
     found, masks = regions.detect(drawing, settings.regions)
@@ -151,6 +160,7 @@ def test_canvas_frame_encloses_background_without_false_splits():
     assert masks[50, 50] == masks[150, 150] != 0
 
 
+# Testing handwriting cropping, bounding boxes and color recognition using mock models
 def test_handwriting_crops_keep_detector_coordinates():
     from types import SimpleNamespace
     import torch
@@ -191,3 +201,4 @@ def test_handwriting_crops_keep_detector_coordinates():
     assert not warnings and all(crop.shape == (384, 384, 3) for crop in crops)
     assert crops[0][192, 192, 2] > crops[0][192, 192, 0]
     assert ocr.match_color('Reed', settings.ocr.fuzzy_cutoff)[0] == 'red'
+    

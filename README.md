@@ -3,7 +3,7 @@
 Turn handwritten color names and arrows into a colored drawing.
 
 1. Step 1: **Draw** a sketch or import a sketch.
-2. Step 2: Switch to **Color**, write color names, and draw arrows pointing inside the regions to fill.
+2. Step 2: Switch to **Color**, write color annotations.
 3. Step 3: Select **Colorize** to fill the regions.
 
 ![Color labels and arrows beside the colored result](frontend/public/color-guide.svg)
@@ -11,11 +11,11 @@ Turn handwritten color names and arrows into a colored drawing.
 ## Running ColorScribe
 
 - A tablet is recommended for drawing and handwriting. 
-- Run the app on your computer and open it on your tablet over the same Wi-Fi network.
+- Run the app on your computer and open it on your tablet over the same wifi network.
 
 ### Run locally
 
-Install Python and Node.js;
+Install python and nodejs;
 
 ```sh
 python3 -m venv .venv
@@ -25,40 +25,39 @@ npm --prefix frontend install
 npm --prefix frontend run build
 uvicorn main:app --app-dir backend --host 0.0.0.0 --port 8000
 ```
-Wait for application startup to complete before opening the app.
+Wait for the app startup to complete before opening the app.
 
-### Open on your computer or tablet
+### Opening ColorScribe
 
 - **Computer:** open `http://localhost:8000`.
-- **Tablet:** open `http://YOUR_LAN_IP:8000`, replacing `YOUR_LAN_IP` with your computer's local IP address. Both devices must be on the same network.
+- **Tablet:** open `http://YOUR_LAN_IP:8000`, replacing `YOUR_LAN_IP` with your computer's local IP address. Both devices must be on the same wifi network.
 
 ## Folder structure
 
 ```text
 backend/
-  main.py            App startup and frontend serving
-  api/routes.py      API endpoints and upload validation
-  pipeline.py        Recognition and coloring workflow
-  services/          OCR, arrows, regions, matching, and rendering
-  schemas.py         Response models
-  config.yaml        Model and detection settings
-  config.py          Configuration validation
-  requirements.txt   Python dependencies
-  tests/             Backend checks
+  main.py            Starting the app and serving the frontend
+  api/routes.py      Lists all api endpoints
+  pipeline.py        Arranages the main phases in coloring process in order
+  services/          Each phase has it owen service (OCR, arrows, regions, matching, and rendering)
+  schemas.py         Class definitions
+  config.yaml        Tunable configurations related to models used
+  config.py          Configuration classes
+  requirements.txt   Python dependencies list
+  tests/             Backend unit tests
 frontend/
   src/
-    App.tsx          Drawing canvas and application controls
-    ColorSliders.tsx Manual color refinement
+    App.tsx          Drawing canvas and frontend React app controls
+    ColorSliders.tsx Manual color refinement slider
     HelpGuide.tsx    Help popup
-    lib/             API requests and eraser logic
-    styles.css       Application styles
-  public/            Help illustration and static assets
+    lib/             API requests format and eraser logic
+    styles.css       App styles
+  public/            Static assets
   dist/              Generated frontend build
 test/
-  blank-sketches/    Original drawings
-  colored-skecthes/  Colored results
-  debug-sketches/    Detection results
-  paper-sketches/    Paper drawings and their results
+  blank-sketches/    Accuracy testing dataset
+  colored-skecthes/  Accuracy testing colored results
+  debug-sketches/    Accuracy testing detection results
 ```
 
 ## Tuning parameters
@@ -75,11 +74,12 @@ Edit `backend/config.yaml` and restart the backend to apply changes.
 | `ocr.gpu` | Enable GPU inference when available. |
 | `ocr.width_ths` | EasyOCR text grouping distance, relative to text height. |
 | `ocr.add_margin` | Crop padding, relative to text height. |
-| `ocr.fuzzy_cutoff` | Minimum CSS4 color-name similarity score, from 0 to 100. |
-| `arrows.join_gap_px` | Kernel size for joining arrow strokes; `0` disables it. |
+| `ocr.fuzzy_cutoff` | Minimum CSS4 color name similarity score from 0 to 100. |
+| `arrows.join_gap_px` | Kernel size for joining arrow strokes, `0` disables it. |
 | `association.tip_search_radius_px` | Search distance around arrow tips near boundaries. |
 
-Larger gap settings can merge nearby strokes. A lower fuzzy cutoff accepts more spelling variations but can produce incorrect color matches.
+- Larger gap settings can merge more nearby strokes. 
+- Lower fuzzy cutoff accepts more spelling variations.
 
 ## API endpoints
 
