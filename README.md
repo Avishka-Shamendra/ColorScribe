@@ -8,29 +8,6 @@ Turn handwritten color names and arrows into a colored drawing.
 
 ![Color labels and arrows beside the colored result](frontend/public/color-guide.svg)
 
-## Running ColorScribe
-
-- A tablet is recommended for drawing and handwriting. 
-- Run the app on your computer and open it on your tablet over the same wifi network.
-
-### Run locally
-
-Install python and nodejs;
-
-```sh
-python3 -m venv .venv
-source .venv/bin/activate
-pip install -r backend/requirements.txt
-npm --prefix frontend install
-npm --prefix frontend run build
-uvicorn main:app --app-dir backend --host 0.0.0.0 --port 8000
-```
-Wait for the app startup to complete before opening the app.
-
-### Opening ColorScribe
-
-- **Computer:** open `http://localhost:8000`.
-- **Tablet:** open `http://YOUR_LAN_IP:8000`, replacing `YOUR_LAN_IP` with your computer's local IP address. Both devices must be on the same wifi network.
 
 ## Folder structure
 
@@ -59,6 +36,30 @@ test/
   colored-skecthes/  Accuracy testing colored results
   debug-sketches/    Accuracy testing detection results
 ```
+
+## Running ColorScribe
+
+- A tablet is recommended for drawing and handwriting. 
+- Run the app on your computer and open it on your tablet over the same wifi network.
+
+### Run locally
+
+Install python and nodejs;
+
+```sh
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -r backend/requirements.txt
+npm --prefix frontend install
+npm --prefix frontend run build
+uvicorn main:app --app-dir backend --host 0.0.0.0 --port 8000
+```
+Wait for the app startup to complete before opening the app.
+
+### Opening ColorScribe
+
+- **Computer:** open `http://localhost:8000`.
+- **Tablet:** open `http://YOUR_LAN_IP:8000`, replacing `YOUR_LAN_IP` with your computer's local IP address. Both devices must be on the same wifi network.
 
 ## Tuning parameters
 
